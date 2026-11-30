@@ -51,13 +51,14 @@ fun SettingsMenuScreen(settings: SettingsStore) {
     val vm: SettingsViewModel = viewModel(factory = SettingsViewModelFactory(app))
     val warn by vm.sessionWarn.observeAsState(false)
     var openCat by remember { mutableStateOf<String?>(null) }
+    var sponsorOpen by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     LaunchedEffect(Unit) { vm.refreshSizes() }
 
     Box(Modifier.fillMaxSize()) {
         // 菜单常驻组合:分类页右滑返回时下面露出的就是它(不再黑屏)
         ScreenScaffold(title = "设置", showTimeAlways = true,
-            scrollIndicator = if (openCat == null) listState else null) {
+            scrollIndicator = if (openCat == null && !sponsorOpen) listState else null) {
             Column(Modifier.fillMaxSize()) {
                 if (warn) Row(
                     Modifier.fillMaxWidth().background(Color(0xFF3D2E14)).padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
@@ -82,15 +83,22 @@ fun SettingsMenuScreen(settings: SettingsStore) {
                                 row.title, color = LocalWrist.current.hint, fontSize = 11.sp,
                                 modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 2.dp),
                             )
-                            is SettingsCatalog.Row.Entry -> WCard(row.title, row.desc) { openCat = row.key }
+                            is SettingsCatalog.Row.Entry -> WCard(row.title, row.desc) {
+                                if (row.key == "sponsor") sponsorOpen = true else openCat = row.key
+                            }
                         }
                     }
                 }
             }
-            RotaryList(listState, enabled = LocalCurrentPage.current == 3 && openCat == null)
+            RotaryList(listState, enabled = LocalCurrentPage.current == 3 && openCat == null && !sponsorOpen)
         }
         openCat?.let { cat ->
             CategoryScreen(settings, vm, cat) { openCat = null }
+        }
+        if (sponsorOpen) {
+            SideEffect { PagerLock.locked = true }
+            DisposableEffect(Unit) { onDispose { PagerLock.locked = false } }
+            SponsorPage { sponsorOpen = false }
         }
     }
 }
@@ -133,8 +141,9 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                         "security" -> securityRows(settings, dialogs)
                         "about" -> {
                             updateRows(settings, dialogs)
-                            aboutRows(settings, vm, dialogs, { logPage = it }, { sponsorOpen = true })
+                            aboutRows(dialogs)
                         }
+                        "logs" -> logRows { logPage = it }
                         "search" -> searchRows(settings, dialogs)
                         "sync" -> item { WCard("打开同步", "四位 PIN，只在同一局域网") { syncOpen = true } }
                         "models_prompts" -> modelsPromptsRows(settings, dialogs) { subPage = it }
@@ -742,19 +751,25 @@ private fun LazyListScope.securityRows(s: SettingsStore, d: DialogController) {
     item { WCard("免密次数", s.graceDefault.toString()) { d.num("未来 N 次免密(0=每次都输)", s.graceDefault.toFloat(), 0f, 50f) { s.graceDefault = it.toInt(); s.graceLeft = it.toInt() } } }
 }
 
-private fun LazyListScope.aboutRows(
-    s: SettingsStore, vm: SettingsViewModel, d: DialogController,
-    openLog: (String) -> Unit, openSponsor: () -> Unit,
-) {
+private fun LazyListScope.aboutRows(d: DialogController) {
     item { WCard("开源许可", "MIT + 第三方库") { d.text("开源许可", licenseText()) } }
-    item { WCard("赞助", "爱发电") { openSponsor() } }
     item {
-        WCard("会话文件自检", "磁盘上有哪些会话、是否能解析") { openLog("sess") }
-        WCard("查看崩溃日志", "crash.log · 闪退堆栈") { openLog("crash") }
-        WCard("ANR/卡死日志", "anr.log · 界面卡死的主线程堆栈") { openLog("anr") }
-        WCard("请求与运行日志", "只记状态码和工具名，不含对话和密钥") { openLog("run") }
+        val ctx = LocalContext.current
+        WCard("开源仓库", "github.com/XHR666/wristchat") {
+            d.confirm("即将离开", "将打开浏览器", ok = "继续") {
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://github.com/XHR666/wristchat")))
+            }
+        }
     }
-    item { val scope = rememberCoroutineScope()
+}
+
+private fun LazyListScope.logRows(openLog: (String) -> Unit) {
+    item { WCard("会话文件自检", "磁盘上有哪些会话、是否能解析") { openLog("sess") } }
+    item { WCard("查看崩溃日志", "crash.log · 闪退堆栈") { openLog("crash") } }
+    item { WCard("ANR/卡死日志", "anr.log · 界面卡死的主线程堆栈") { openLog("anr") } }
+    item { WCard("请求与运行日志", "只记状态码和工具名，不含对话和密钥") { openLog("run") } }
+    item {
+        val scope = rememberCoroutineScope()
         val ctx = LocalContext.current
         WCard("导出日志到 Download", "Download/WristChat/ · 数据线可取出") {
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -764,16 +779,8 @@ private fun LazyListScope.aboutRows(
                 }
             }
         }
-        WCard("日志", "可在本页查看，或导出到 Download/WristChat")
     }
-    item {
-        val ctx = LocalContext.current
-        WCard("开源仓库", "github.com/XHR666/wristchat") {
-            d.confirm("即将离开", "将打开浏览器", ok = "继续") {
-                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://github.com/XHR666/wristchat")))
-            }
-        }
-    }
+    item { WCard("说明", "可在本页查看，或导出到 Download/WristChat") }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -831,10 +838,12 @@ private fun SponsorPage(onBack: () -> Unit) {
     val c = LocalWrist.current
     val qr = remember { QrImages.bitmap(url, 240) }
     val dialogs = remember { DialogController() }
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    RotaryScroll(scroll, enabled = LocalCurrentPage.current == 3)
     SwipeBackContainer(onBack = onBack) {
         ScreenScaffold(title = "赞助", actions = { SmallAction("‹") { onBack() } }, onHeaderSwipeBack = onBack) {
             Column(
-                Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                Modifier.fillMaxSize().verticalScroll(scroll)
                     .padding(horizontal = 36.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {

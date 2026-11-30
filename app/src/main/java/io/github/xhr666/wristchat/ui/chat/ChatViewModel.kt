@@ -68,6 +68,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val liveContent: LiveData<String> = _liveContent
     private val _liveReason = MutableLiveData("")
     val liveReason: LiveData<String> = _liveReason
+    private val _liveTool = MutableLiveData("")
+    val liveTool: LiveData<String> = _liveTool
 
     /** 流式增量不会换 Session 实例,用这个计数让界面重组。 */
     private val _frame = MutableLiveData(0)
@@ -194,7 +196,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun useQuickInput(text: String) {
-        _draft.value = text
+        setDraft(QuickDraft.append(_draft.value.orEmpty(), text))
         _quickPanelVisible.value = false
     }
 
@@ -329,6 +331,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _streamingTs.value = aiTs
         _liveContent.value = ""
         _liveReason.value = ""
+        _liveTool.value = ""
 
         viewModelScope.launch {
             // 上下文压缩检查
@@ -340,9 +343,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     kotlinx.coroutines.delay(2000)
                     val c = _liveContent.value.orEmpty()
                     val r = _liveReason.value.orEmpty()
-                    if (c.isEmpty() && r.isEmpty()) continue
+                    val note = _liveTool.value.orEmpty()
+                    if (c.isEmpty() && r.isEmpty() && note.isEmpty()) continue
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        replaceAssistant(s, aiTs, c, r, null, 0.0, incomplete = true)
+                        replaceAssistant(s, aiTs, c, r, null, 0.0, toolNote = note, incomplete = true)
                     }
                     sessionStore.save(s)
                 }
@@ -351,9 +355,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 enableMemory = settings.memoryAuto && settings.providerId == SettingsStore.PROVIDER_DEEPSEEK,
                 modelOverride = modelOverride,
                 onStatus = { _status.postValue(it) },
-                onPartial = { c, r, _ ->
+                onPartial = { c, r, note ->
                     _liveContent.postValue(c)
                     _liveReason.postValue(r)
+                    _liveTool.postValue(note)
                     if (r.isNotEmpty() && thinkStart == 0L) {
                         thinkStart = System.currentTimeMillis()
                         _thinkStart.postValue(thinkStart)
@@ -394,6 +399,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             _streamingTs.value = 0L
             _liveContent.value = ""
             _liveReason.value = ""
+            _liveTool.value = ""
             _thinkStart.value = 0L
             thinkStart = 0L
             refreshDetails()
@@ -525,6 +531,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun destroy() {}
+}
+
+/** 快捷输入接在已有草稿后面,不把原来的字盖掉。 */
+object QuickDraft {
+    fun append(current: String, extra: String): String {
+        if (extra.isBlank()) return current
+        if (current.isBlank()) return extra
+        return current + extra
+    }
 }
 
 /** 供 ViewModel 使用(避免循环依赖) */

@@ -98,19 +98,51 @@ object RotaryBus {
 
     /** 事件信号(conflated):有转动才唤醒列表,平时不出帧、不耗电 */
     val signals = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * 回到前台或窗口重新拿到焦点时加一。
+     * 列表的收集协程如果在后台被取消、或卡在一次滚动里,不会自己重订。
+     * 这个数变了,当前页的表冠监听会重新接上。
+     */
+    var generation by mutableStateOf(0)
+        private set
+
+    fun resume() { generation++ }
     /** 表冠是否已停手(用于触发惯性滑行) */
     fun idle(ms: Long = 110): Boolean = System.currentTimeMillis() - lastEventAt > ms
 }
 
 @Composable
-fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
-    LaunchedEffect(enabled, sign) {
+fun RotaryScroll(scroll: androidx.compose.foundation.ScrollState, enabled: Boolean, sign: Int = 1) {
+    val generation = RotaryBus.generation
+    LaunchedEffect(enabled, sign, generation, scroll) {
         if (!enabled) return@LaunchedEffect
         val pending = RotaryBus.drain()
-        if (pending != 0) listState.dispatchRawDelta((pending * sign).toFloat())
+        if (pending != 0) runCatching { scroll.scroll { scrollBy((pending * sign).toFloat()) } }
         RotaryBus.signals.collect {
             val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
-            if (px != 0) listState.dispatchRawDelta(px.toFloat())
+            if (px != 0) runCatching { scroll.scroll { scrollBy(px.toFloat()) } }
+        }
+    }
+}
+
+@Composable
+fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
+    val generation = RotaryBus.generation
+    LaunchedEffect(enabled, sign, generation, listState) {
+        if (!enabled) return@LaunchedEffect
+        val pending = RotaryBus.drain()
+        if (pending != 0) {
+            runCatching { listState.dispatchRawDelta((pending * sign).toFloat()) }
+        }
+        RotaryBus.signals.collect {
+            val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
+            if (px == 0) return@collect
+            // 一次失败不能结束收集,否则这次进前台之后表冠会一直没反应。
+            val moved = runCatching { listState.dispatchRawDelta(px.toFloat()) }
+            if (moved.isFailure) {
+                runCatching { listState.scroll { scrollBy(px.toFloat()) } }
+            }
         }
     }
 }
@@ -127,12 +159,9 @@ fun Modifier.centerFocus(maxShrink: Float = 0.14f, maxDim: Float = 0.45f): Modif
             val cy = c.positionInRoot().y + c.size.height / 2f
             val half = (screenHpx / 2f).coerceAtLeast(1f)
             val d = (kotlin.math.abs(cy - half) / half).coerceIn(0f, 1f)
-            val nextScale = 1f - maxShrink * d
-            val nextAlpha = 1f - maxDim * d
-            if (kotlin.math.abs(nextScale - scale.floatValue) > 0.03f) {
-                scale.floatValue = nextScale
-                alpha.floatValue = nextAlpha
-            }
+            // 每帧都跟上位置。差超过 0.03 才改的话,卡片会一截一截地跳,不再是连续放大缩小。
+            scale.floatValue = 1f - maxShrink * d
+            alpha.floatValue = 1f - maxDim * d
         }
         .graphicsLayer {
             scaleX = scale.floatValue
@@ -237,28 +266,43 @@ private fun CurvedClock() {
 }
 
 /**
- * 右侧短弧进度条,几何跟腕上星语一致:
- * 轨道只有 44°,中心在 3 点钟,贴着圆边 5dp;滑块在这段里移动,没有又长又靠上的白弧。
+ * 右侧短弧,画法和腕上星语 y.p 相同:2dp 圆头、离圆边 5dp、轨道 44°。
+ * 长度和位置按像素,不按条数。一条比屏幕高的消息也要画出滑块。
  */
 @Composable
 private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
+    var held by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+    val info = state.layoutInfo
+    val first = info.visibleItemsInfo.firstOrNull()
+    val arc = if (first == null) null else {
+        val px = RimScroll.metrics(
+            index = state.firstVisibleItemIndex,
+            scrollOffset = state.firstVisibleItemScrollOffset,
+            itemSize = first.size,
+            total = info.totalItemsCount,
+            viewport = info.viewportEndOffset - info.viewportStartOffset,
+            beforePad = info.beforeContentPadding,
+            afterPad = info.afterContentPadding,
+            spacing = info.mainAxisItemSpacing,
+        )
+        if (px == null) null else RimScroll.fromScroll(px.first, px.second, px.third, fromEnd)
+    }
+    val shown = if (arc == null) null else RimScroll.holdArc(held, arc)
+    SideEffect { held = shown }
+    if (shown != null) RimArc(shown.first, shown.second)
+}
+
+/** 贴圆边的 44° 短弧。列表和弹窗用同一条,不再在弹窗里另画一条竖线。 */
+@Composable
+fun RimArc(start: Float, sweep: Float) {
     val density = LocalDensity.current
-    val strokePx = with(density) { 2.dp.toPx() }
-    val edgePx = with(density) { 5.dp.toPx() }
+    // 截图里的弧大约 8px 粗(466 屏、density 2 时是 4dp)。2dp 看起来只剩一条线。
+    // 线心再往里收半个线宽,下半段才不会被圆边裁掉、滚动时一闪一闪。
+    val strokePx = with(density) { 4.dp.toPx() }
+    val edgePx = with(density) { 10.dp.toPx() }
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-        val info = state.layoutInfo
-        val visibleItems = info.visibleItemsInfo
-        val total = info.totalItemsCount
-        if (visibleItems.isEmpty() || total <= visibleItems.size) return@Canvas
-        val first = visibleItems.first()
-        val per = first.size.coerceAtLeast(1).toFloat()
-        val into = ((info.viewportStartOffset - first.offset).toFloat() / per).coerceIn(0f, 1f)
-        val maxIndex = (total - visibleItems.size).coerceAtLeast(1).toFloat()
-        val raw = ((first.index + into) / maxIndex).coerceIn(0f, 1f)
-        val progress = if (fromEnd) 1f - raw else raw
-        val visibleRatio = visibleItems.size.toFloat() / total.toFloat()
-        val (thumbStart, thumbSweep) = RimScroll.thumb(progress, visibleRatio)
         val r = size.minDimension / 2f - edgePx
+        if (r <= 0f) return@Canvas
         val left = size.width / 2f - r
         val top = size.height / 2f - r
         val arcSize = androidx.compose.ui.geometry.Size(r * 2, r * 2)
@@ -266,7 +310,7 @@ private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
         val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
             width = strokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
         drawArc(
-            color = Color(0xFF46464A),
+            color = Color(RimScroll.TRACK_COLOR),
             startAngle = RimScroll.TRACK_START,
             sweepAngle = RimScroll.TRACK_SWEEP,
             useCenter = false,
@@ -275,9 +319,9 @@ private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
             style = stroke,
         )
         drawArc(
-            color = Color(0xFFD7DCE1),
-            startAngle = thumbStart,
-            sweepAngle = thumbSweep,
+            color = Color(RimScroll.THUMB_COLOR),
+            startAngle = start,
+            sweepAngle = sweep,
             useCenter = false,
             topLeft = origin,
             size = arcSize,

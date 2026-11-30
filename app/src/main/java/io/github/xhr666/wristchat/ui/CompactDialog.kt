@@ -1,6 +1,5 @@
 package io.github.xhr666.wristchat.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,11 +13,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,8 +84,17 @@ fun CompactDialog(
             onDispose { dialogView.setOnGenericMotionListener(null) }
         }
         SideEffect {
-            (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setWindowAnimations(0)
+            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                ?: return@SideEffect
+            window.setWindowAnimations(0)
+            // 短弧要落在表圈上,窗口必须铺满圆屏,不能缩成弹窗卡片那么大。
+            window.setLayout(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
         }
+        val extent = scroll.viewportSize.toFloat()
+        val arc = RimScroll.fromScroll(scroll.value.toFloat(), extent, scroll.maxValue + extent)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -108,19 +112,6 @@ fun CompactDialog(
                             .heightIn(max = (maxH - 96.dp).coerceAtLeast(28.dp)),
                     ) {
                         CompositionLocalProvider(LocalDialogScroll provides scroll) { content() }
-                        if (scroll.maxValue > 0) {
-                            Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp)) {
-                                val track = size.height
-                                val thumb = (track * 0.28f).coerceIn(16f, track)
-                                val y = (scroll.value / scroll.maxValue.toFloat()) * (track - thumb)
-                                drawRoundRect(
-                                    color = Color(0xFFD7DCE1),
-                                    topLeft = Offset(0f, y),
-                                    size = Size(size.width, thumb),
-                                    cornerRadius = CornerRadius(size.width, size.width),
-                                )
-                            }
-                        }
                     }
                     if (confirmText != null || dismissText != null) {
                         Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.Center) {
@@ -138,6 +129,7 @@ fun CompactDialog(
                     }
                 }
             }
+            if (arc != null) RimArc(arc.first, arc.second)
         }
     }
 }

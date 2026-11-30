@@ -34,6 +34,12 @@ class MainActivity : ComponentActivity() {
         if (settings.blankInBackground) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onResume()
+        RotaryBus.resume()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) RotaryBus.resume()
     }
 
     override fun onStop() {

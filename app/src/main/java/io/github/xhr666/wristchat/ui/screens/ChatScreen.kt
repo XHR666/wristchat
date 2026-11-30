@@ -67,6 +67,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val streamingTs by vm.streamingTs.observeAsState(0L)
     val liveContent by vm.liveContent.observeAsState("")
     val liveReason by vm.liveReason.observeAsState("")
+    val liveTool by vm.liveTool.observeAsState("")
     val thinkStart by vm.thinkStartMs.observeAsState(0L)
     val messages = session?.messages ?: emptyList()
     val draft by vm.draft.observeAsState("")
@@ -77,15 +78,28 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val sessionId = session?.id
     val listState = remember(sessionId) { androidx.compose.foundation.lazy.LazyListState(0, 0) }
     var stickToEnd by remember(sessionId) { mutableStateOf(true) }
+    // 跟底的那一下自己也会改滚动位置。这段时间不能当成用户往上翻。
+    var following by remember(sessionId) { mutableStateOf(false) }
+    fun atBottom() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
     LaunchedEffect(sessionId, listState) {
-        androidx.compose.runtime.snapshotFlow { listState.isScrollInProgress }
-            .collect { scrolling ->
-                if (scrolling && listState.firstVisibleItemIndex > 0) stickToEnd = false
-                if (!scrolling && listState.firstVisibleItemIndex == 0) stickToEnd = true
-            }
+        androidx.compose.runtime.snapshotFlow {
+            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset to listState.isScrollInProgress
+        }.collect {
+            if (following) return@collect
+            // 还停在最后一条、但已经往上翻进这条消息里面时,下标仍是 0。
+            // 只看下标的话,流式输出会继续把画面拽回底部。
+            if (!atBottom()) stickToEnd = false
+            else if (!listState.isScrollInProgress) stickToEnd = true
+        }
     }
-    LaunchedEffect(sessionId, messages.size, frame, settings.autoScroll) {
-        if (settings.autoScroll && stickToEnd && messages.isNotEmpty()) listState.scrollToItem(0)
+    LaunchedEffect(sessionId, messages.size, frame, settings.autoScroll, stickToEnd) {
+        if (!settings.autoScroll || !stickToEnd || messages.isEmpty() || !atBottom()) return@LaunchedEffect
+        following = true
+        try {
+            listState.scrollToItem(0)
+        } finally {
+            following = false
+        }
     }
 
     WToast(status)
@@ -143,6 +157,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                         thinkStartMs = thinkStart,
                         liveContent = if (m.ts == streamingTs && streamingTs != 0L) liveContent else null,
                         liveReason = if (m.ts == streamingTs && streamingTs != 0L) liveReason else null,
+                        liveTool = if (m.ts == streamingTs && streamingTs != 0L) liveTool else null,
                     )
                 }
             }
@@ -208,6 +223,7 @@ fun MessageItem(
     thinkStartMs: Long = 0L,
     liveContent: String? = null,
     liveReason: String? = null,
+    liveTool: String? = null,
 ) {
     val c = LocalWrist.current
     val isUser = m.role == "user"
@@ -219,13 +235,10 @@ fun MessageItem(
         horizontalAlignment = if (isUser != settings.messageSwap) Alignment.End else Alignment.Start,
     ) {
         val reason = if (streaming && !liveReason.isNullOrEmpty()) liveReason else m.reasoning
+        val note = if (streaming && liveTool != null) liveTool else m.toolNote
         val body = if (streaming && liveContent != null) liveContent else m.content
-        if (!isUser && reason.isNotBlank()) {
-            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState)
-        }
-        if (!isUser && m.toolNote.isNotBlank()) {
-            Text(m.toolNote, color = c.hint, fontSize = 11.sp, lineHeight = 14.sp,
-                modifier = Modifier.padding(bottom = 2.dp).widthIn(max = 200.dp))
+        if (!isUser && (reason.isNotBlank() || note.isNotBlank())) {
+            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState, note)
         }
         Box(
             Modifier
@@ -279,6 +292,7 @@ private fun ThinkBlock(
     streaming: Boolean,
     thinkStartMs: Long,
     listState: androidx.compose.foundation.lazy.LazyListState,
+    toolNote: String,
 ) {
     val c = LocalWrist.current
     var open by remember(m.ts) { mutableStateOf(false) }
@@ -335,10 +349,16 @@ private fun ThinkBlock(
                             val y0 = headerY
                             open = !open
                             scope.launch {
-                                repeat(2) {
+                                var moved = false
+                                repeat(4) {
                                     androidx.compose.runtime.withFrameNanos { }
-                                    val dy = ScrollAnchor.hold(y0, headerY)
-                                    if (dy != 0f) listState.scroll { scrollBy(dy) }
+                                    val dy = ScrollAnchor.correction(ScrollAnchor.hold(y0, headerY), reverse = true)
+                                    if (dy == 0f) {
+                                        if (moved) return@launch
+                                    } else {
+                                        moved = true
+                                        listState.scroll { scrollBy(dy) }
+                                    }
                                 }
                             }
                         }
@@ -355,8 +375,22 @@ private fun ThinkBlock(
                     .nestedScroll(gate)
                     .verticalScroll(scroll),
             ) {
-                Text(m.reasoning, color = c.hint, fontSize = 12.sp, lineHeight = 16.sp,
-                    modifier = Modifier.padding(vertical = 4.dp))
+                val segs = io.github.xhr666.wristchat.data.ThinkText.pieces(m.reasoning, toolNote)
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    if (segs.isEmpty()) {
+                        Text(m.reasoning, color = c.hint, fontSize = 12.sp, lineHeight = 16.sp)
+                    } else {
+                        segs.forEach { seg ->
+                            Text(
+                                seg.text,
+                                color = if (seg.tool) c.accent else c.hint,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                modifier = Modifier.padding(vertical = 1.dp),
+                            )
+                        }
+                    }
+                }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
         }
@@ -513,7 +547,9 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
     val topPad = 32.dp
     val barH = 46.dp
     val barInset = roundInset(w, h, topPad + barH / 2)
-    val editorInset = maxOf(roundInset(w, h, topPad + barH + 18.dp), 16.dp)
+    // 第一行「在此输入」贴在工具栏下面,按这一行的高度算圆边,不要再叠一层 18dp。
+    // 以前两层内边距把整段输入区往右推,第一字却还是被圆边切掉。
+    val editorInset = roundInset(w, h, topPad + barH + 4.dp) + 8.dp
     Column(
         Modifier
             .fillMaxSize()
@@ -577,7 +613,7 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
         }
         hint?.let { Text(it, color = Color(0xFFFFB4A9), fontSize = 11.sp, maxLines = 1) }
         AndroidView(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = editorInset + 8.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = editorInset),
             factory = { cx ->
                 android.widget.EditText(cx).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(
@@ -598,7 +634,8 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START
                     background = null
                     val d = cx.resources.displayMetrics.density
-                    setPadding((18 * d).toInt(), (10 * d).toInt(), (18 * d).toInt(), (8 * d).toInt())
+                    // 左右留白只由外面的圆边内缩负责,这里再加会把光标往右推一截。
+                    setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
                     addTextChangedListener(object : android.text.TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                         override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}

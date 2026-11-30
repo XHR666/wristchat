@@ -13,6 +13,8 @@ import io.github.xhr666.wristchat.ui.RimScroll
 import io.github.xhr666.wristchat.ui.common.RoundInsets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.github.xhr666.wristchat.data.ApiTranscript
@@ -249,6 +251,28 @@ class EngineeringRulesTest {
         assertFalse(FormulaText.unsupported("\\frac{1}{2}"))
     }
 
+    @Test fun `T2 工具调用插在思考中间,收起时和思考是同一段`() {
+        val segs = io.github.xhr666.wristchat.data.ThinkText.pieces("abcdef", "3\t正在搜索 天气")
+        assertEquals(listOf(false, true, false), segs.map { it.tool })
+        assertEquals(listOf("abc", "正在搜索 天气", "def"), segs.map { it.text })
+        val legacy = io.github.xhr666.wristchat.data.ThinkText.pieces("先想", "已搜索 新闻")
+        assertEquals("先想", legacy.first().text)
+        assertTrue(legacy.last().tool)
+        assertEquals("已搜索 新闻", legacy.last().text)
+    }
+
+    @Test fun `T3 倒序列表收起思考要往反方向拉`() {
+        assertEquals(-40f, io.github.xhr666.wristchat.ui.ScrollAnchor.correction(40f, reverse = true), 0.01f)
+        assertEquals(40f, io.github.xhr666.wristchat.ui.ScrollAnchor.correction(40f, reverse = false), 0.01f)
+        assertEquals(0f, io.github.xhr666.wristchat.ui.ScrollAnchor.correction(0.2f, reverse = true), 0.01f)
+    }
+
+    @Test fun `Q1 快捷输入接在已有草稿后面`() {
+        assertEquals("你好世界", io.github.xhr666.wristchat.ui.chat.QuickDraft.append("你好", "世界"))
+        assertEquals("世界", io.github.xhr666.wristchat.ui.chat.QuickDraft.append("", "世界"))
+        assertEquals("你好", io.github.xhr666.wristchat.ui.chat.QuickDraft.append("你好", ""))
+    }
+
     @Test fun `T1 思考标题`() {
         assertEquals("思考中(用时3秒)", ThinkLabel.streaming(3))
         assertEquals("已思考(用时8秒)", ThinkLabel.done(8))
@@ -276,6 +300,9 @@ class EngineeringRulesTest {
         assertTrue(titles.contains("数据备份"))
         assertFalse(titles.any { it.contains("颜色") })
         assertTrue(titles.indexOf("提供商") < titles.indexOf("搜索服务"))
+        assertTrue(titles.indexOf("关于") < titles.indexOf("日志"))
+        assertTrue(titles.indexOf("日志") < titles.indexOf("赞助"))
+        assertEquals("赞助", titles.last())
     }
 
     @Test fun `N2 连接失败才会重试`() {
@@ -415,6 +442,33 @@ class EngineeringRulesTest {
         val (atEnd, lenEnd) = RimScroll.thumb(1f, 0.2f)
         assertTrue(atEnd > start)
         assertEquals(len, lenEnd, 0.01f)
+    }
+
+    @Test fun `S2 按像素决定画不画,一条超高消息也有滑块`() {
+        val tall = RimScroll.metrics(0, 0, 2000, 1, 400, 0, 0, 0)
+        assertNotNull(tall)
+        val shown = RimScroll.fromScroll(tall!!.first, tall.second, tall.third)
+        assertNotNull(shown)
+        assertEquals(-22f, shown!!.first, 0.01f)
+        assertEquals(8.8f, shown.second, 0.01f)
+        val fitted = RimScroll.metrics(0, 0, 80, 2, 400, 0, 0, 0)
+        assertNotNull(fitted)
+        assertNull(RimScroll.fromScroll(fitted!!.first, fitted.second, fitted.third))
+    }
+
+    @Test fun `S4 滑块角度小幅抖动就保持上一帧`() {
+        val prev = -22f to 10f
+        assertEquals(prev, RimScroll.holdArc(prev, -21f to 10.4f))
+        val jumped = RimScroll.holdArc(prev, -10f to 10f)
+        assertEquals(-10f, jumped.first, 0.01f)
+    }
+
+    @Test fun `S3 聊天倒序时最新一条的滑块在轨道下端`() {
+        val newest = RimScroll.fromScroll(0f, 400f, 2000f, fromEnd = true)
+        val older = RimScroll.fromScroll(1600f, 400f, 2000f, fromEnd = true)
+        assertNotNull(newest)
+        assertNotNull(older)
+        assertTrue(newest!!.first > older!!.first)
     }
 
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {

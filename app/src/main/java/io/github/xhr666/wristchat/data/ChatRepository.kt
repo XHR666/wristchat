@@ -201,7 +201,7 @@ class ChatRepository(
                         ev.usage?.let { acc.usage = it }
                         acc.absorb(ev.raw)
                         val step = ToolTrace.fromEvent(ev.raw)
-                        if (step.isNotEmpty()) acc.addNote(step)
+                        if (step.isNotEmpty()) acc.addNote(acc.reasoning.length, step)
                         onPartial.invoke(acc.content.toString(), acc.reasoning.toString(), acc.toolNote())
                     }
             if (code !in 200..299) {
@@ -217,7 +217,7 @@ class ChatRepository(
             }
             usage = acc.usage ?: TokenUsage()
             val fromCalls = ToolTrace.fromCalls(acc.serverTools)
-            if (fromCalls.isNotEmpty()) acc.addNote(fromCalls)
+            if (fromCalls.isNotEmpty()) acc.addNote(acc.reasoning.length, fromCalls)
             liveNote = acc.toolNote()
             AppLog.i("api", apiLine(model, declared, code, liveNote.isNotBlank()))
             onPartial.invoke(acc.content.toString(), acc.reasoning.toString(), acc.toolNote())
@@ -527,15 +527,18 @@ private class StreamAccum {
     val tools = JSONArray()
     var serverTools: String = ""
     var annotations: String = ""
-    private val notes = LinkedHashSet<String>()
+    /** 短句 → 「当时思考文本的长度\\t短句」。同一句只记第一次出现的位置。 */
+    private val notes = LinkedHashMap<String, String>()
 
-    fun addNote(s: String) {
-        if (s.isBlank()) return
-        notes.add(s)
-        while (notes.size > 8) notes.remove(notes.first())
+    fun addNote(at: Int, block: String) {
+        for (s in block.lineSequence()) {
+            if (s.isBlank() || notes.containsKey(s)) continue
+            notes[s] = "${at.coerceAtLeast(0)}\t$s"
+            while (notes.size > 8) notes.remove(notes.keys.first())
+        }
     }
 
-    fun toolNote(): String = notes.joinToString("\n")
+    fun toolNote(): String = notes.values.joinToString("\n")
 
     fun absorb(root: JSONObject?) {
         takeTools(root)

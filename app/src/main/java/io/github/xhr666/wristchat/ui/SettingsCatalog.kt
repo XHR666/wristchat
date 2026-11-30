@@ -23,7 +23,9 @@ object SettingsCatalog {
         Row.Entry("storage", "存储管理", "占用 / 清理"),
         Row.Entry("security", "安全", "启动密码"),
         Row.Head("关于"),
-        Row.Entry("about", "关于", "版本 / 许可 / 日志"),
+        Row.Entry("about", "关于", "版本 / 许可"),
+        Row.Entry("logs", "日志", "崩溃 / 运行 / 导出"),
+        Row.Entry("sponsor", "赞助", "爱发电"),
     )
 
     val entries: List<Row.Entry> = root.mapNotNull { it as? Row.Entry }
