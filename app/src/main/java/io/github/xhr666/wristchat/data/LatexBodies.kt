@@ -15,7 +15,10 @@ object LatexBodies {
         return bareLines(text)
     }
 
-    /** 模型有时把命令写成两个反斜杠。腕上星语在画之前会收成一个。 */
+    /**
+     * 模型有时把命令写成两个反斜杠。偶数个、并且后面是字母或括号时，对半收成命令。
+     * 换行 `\\` 后面不是字母，必须留着，否则矩阵和 align 会画失败。
+     */
     fun normalize(src: String): String {
         val sb = StringBuilder(src.length)
         var i = 0
@@ -23,12 +26,11 @@ object LatexBodies {
             if (src[i] == '\\') {
                 var j = i
                 while (j < src.length && src[j] == '\\') j++
+                val count = j - i
                 val next = src.getOrNull(j)
-                if (next != null && (next.isLetter() || next == '[' || next == ']' || next == '(' || next == ')')) {
-                    sb.append('\\')
-                } else {
-                    repeat(j - i) { sb.append('\\') }
-                }
+                val command = next != null && (next.isLetter() || next == '[' || next == ']' || next == '(' || next == ')')
+                if (command && count >= 2 && count % 2 == 0) repeat(count / 2) { sb.append('\\') }
+                else repeat(count) { sb.append('\\') }
                 i = j
             } else {
                 sb.append(src[i])
@@ -36,6 +38,21 @@ object LatexBodies {
             }
         }
         return sb.toString().replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
+    }
+
+    /** 去掉文档脚手架和代码围栏。这些行不是公式，画失败后会整段源码露在气泡里。 */
+    fun forDisplay(src: String): String {
+        var s = normalize(src)
+        s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
+        return s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n").trim()
+    }
+
+    fun isScaffold(line: String): Boolean {
+        if (line.startsWith("%")) return true
+        return line.startsWith("\\documentclass") || line.startsWith("\\usepackage") ||
+            line.startsWith("\\begin{document}") || line.startsWith("\\end{document}") ||
+            line.startsWith("\\maketitle") || line.startsWith("\\title") ||
+            line.startsWith("\\author") || line.startsWith("\\date")
     }
 
     fun prepare(body: String): String {
@@ -48,7 +65,7 @@ object LatexBodies {
         var at = 0
         for (line in text.split('\n')) {
             val t = line.trim()
-            if (isBare(t)) out += (at until at + line.length) to prepare(t)
+            if (isBare(t) && !isScaffold(t)) out += (at until at + line.length) to prepare(t)
             at += line.length + 1
         }
         return out

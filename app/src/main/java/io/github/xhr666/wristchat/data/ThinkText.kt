@@ -8,7 +8,7 @@ package io.github.xhr666.wristchat.data
 object ThinkText {
     class Seg(val tool: Boolean, val text: String)
 
-    fun pieces(reasoning: String, toolNote: String): List<Seg> {
+    fun pieces(reasoning: String, toolNote: String, citations: String = ""): List<Seg> {
         if (toolNote.isBlank()) {
             return if (reasoning.isBlank()) emptyList() else listOf(Seg(false, reasoning))
         }
@@ -33,6 +33,13 @@ object ThinkText {
         val rest = reasoning.substring(cursor.coerceAtMost(reasoning.length)).trim('\n')
         if (rest.isNotBlank()) out.add(Seg(false, rest))
         for (t in tail) if (t.isNotBlank()) out.add(Seg(true, t))
+        // 引用只留在思考里。挂到气泡下面会变成「搜索结果出现在当前消息最底下」。
+        for (line in citations.lineSequence()) {
+            if (line.isBlank()) continue
+            if (toolNote.contains(line)) continue
+            if (out.any { it.text == line }) continue
+            out.add(Seg(true, line))
+        }
         return out
     }
 }

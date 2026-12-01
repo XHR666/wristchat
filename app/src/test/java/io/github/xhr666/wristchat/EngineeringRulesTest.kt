@@ -471,6 +471,37 @@ class EngineeringRulesTest {
         assertTrue(newest!!.first > older!!.first)
     }
 
+    @Test fun `S5 滑块按条目走，不按平均高度跳`() {
+        val top = RimScroll.place(0, 0, 80, 10, 2, false)
+        val lower = RimScroll.place(8, 0, 400, 10, 2, false)
+        assertNotNull(top)
+        assertNotNull(lower)
+        assertTrue(lower!!.first > top!!.first)
+        val atNewest = RimScroll.place(0, 0, 80, 10, 2, true)
+        assertTrue(atNewest!!.first > top.first)
+    }
+
+    @Test fun `L5 文档导言不是公式，换行的反斜杠要留下`() {
+        val shown = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "\\documentclass{article}\n% 中文\n\\usepackage{ctex}\n\\[\na+b\n\\]")
+        assertFalse(shown.contains("documentclass"))
+        assertFalse(shown.contains("usepackage"))
+        assertTrue(shown.contains("a+b"))
+        assertEquals("", FormulaText.fallback("\\documentclass{article}"))
+        val br = io.github.xhr666.wristchat.data.LatexBodies.normalize("a\\\\\n\\alpha")
+        assertTrue(br.contains("\\\\"))
+        assertTrue(br.contains("\\alpha"))
+    }
+
+    @Test fun `W3 搜索短句和引用都留在思考里`() {
+        assertEquals("正在搜索 黎曼", io.github.xhr666.wristchat.data.ToolTrace.line("search", listOf("黎曼"), "", false))
+        val segs = io.github.xhr666.wristchat.data.ThinkText.pieces("先想一下", "4\t正在搜索 黎曼", "Anthropic says")
+        assertEquals(listOf("先想一下", "正在搜索 黎曼", "Anthropic says"), segs.map { it.text })
+        assertEquals(listOf(false, true, true), segs.map { it.tool })
+        val again = io.github.xhr666.wristchat.data.ThinkText.pieces("先想一下", "4\tAnthropic says", "Anthropic says")
+        assertEquals(1, again.count { it.text == "Anthropic says" })
+    }
+
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {
         val atTop = RoundInsets.chordInset(233f, 233f, RoundInsets.topPad(233f))
         val atCenter = RoundInsets.chordInset(233f, 233f, 116.5f)

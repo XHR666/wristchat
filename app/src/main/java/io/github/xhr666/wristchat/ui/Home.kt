@@ -28,6 +28,7 @@ object LockGate {
 
 @Composable
 fun WristAppRoot(settings: SettingsStore, foregroundEpoch: Int = 0, covered: Boolean = false) {
+    settings.rev
     val palette = when (settings.theme) { "light" -> Light; "dark" -> Dark; else -> Amoled }
     val scheme = if (settings.theme == "light")
         lightColorScheme(primary = palette.accent, background = palette.bg, surface = palette.surface)

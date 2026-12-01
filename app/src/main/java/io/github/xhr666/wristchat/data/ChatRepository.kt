@@ -202,6 +202,8 @@ class ChatRepository(
                         acc.absorb(ev.raw)
                         val step = ToolTrace.fromEvent(ev.raw)
                         if (step.isNotEmpty()) acc.addNote(acc.reasoning.length, step)
+                        val cites = ToolTrace.citationLines(acc.annotations)
+                        if (cites.isNotEmpty()) acc.addNote(acc.reasoning.length, cites)
                         onPartial.invoke(acc.content.toString(), acc.reasoning.toString(), acc.toolNote())
                     }
             if (code !in 200..299) {

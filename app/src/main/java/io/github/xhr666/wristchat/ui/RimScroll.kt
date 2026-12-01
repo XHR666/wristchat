@@ -53,6 +53,27 @@ object RimScroll {
         return Triple(offset.coerceAtLeast(0f), viewport.toFloat(), range)
     }
 
+    /**
+     * 用「第几条 / 一共几条」算位置，不用整列平均高度。
+     * 平均高度随滚进的消息变，白条会跳，整段弧也会灭一下再出现。
+     */
+    fun place(
+        index: Int,
+        offset: Int,
+        itemSize: Int,
+        total: Int,
+        visibleCount: Int,
+        fromEnd: Boolean,
+    ): Pair<Float, Float>? {
+        if (total <= 0 || visibleCount <= 0) return null
+        val span = visibleCount.coerceAtMost(total)
+        val maxStart = (total - span).coerceAtLeast(1)
+        val into = if (itemSize <= 0) 0f else (offset.toFloat() / itemSize).coerceIn(0f, 1f)
+        var p = ((index.coerceAtLeast(0) + into) / maxStart).coerceIn(0f, 1f)
+        if (fromEnd) p = 1f - p
+        return thumb(p, (span.toFloat() / total).coerceIn(0f, 1f))
+    }
+
     /** 角度变化不到 1.5° 就保持上一帧。避免下半段在两个位置之间来回闪。 */
     fun holdArc(prev: Pair<Float, Float>?, next: Pair<Float, Float>, slop: Float = 1.5f): Pair<Float, Float> {
         if (prev == null) return next

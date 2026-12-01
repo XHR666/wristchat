@@ -22,7 +22,20 @@ class SettingsStore(context: Context) {
      * 之后改服务商要退出重进才看得到。
      */
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        revState.value += 1
+        bumpRev()
+    }
+
+    /** 手表上 apply() 的监听经常拖到离开页面才回调，界面就一直是旧值。commit 同步落盘，写完立刻加版本。 */
+    private fun SharedPreferences.Editor.save() {
+        val before = revState.value
+        commit()
+        if (revState.value == before) bumpRev()
+    }
+
+    private fun bumpRev() {
+        val run = Runnable { revState.value += 1 }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) run.run()
+        else android.os.Handler(android.os.Looper.getMainLooper()).post(run)
     }
 
     init {
@@ -32,7 +45,7 @@ class SettingsStore(context: Context) {
     // ---- Provider / Key ----
     var providerId: String
         get() = prefs.getString(KEY_PROVIDER, PROVIDER_DEEPSEEK) ?: PROVIDER_DEEPSEEK
-        set(v) = prefs.edit().putString(KEY_PROVIDER, v).apply()
+        set(v) = prefs.edit().putString(KEY_PROVIDER, v).save()
 
     var apiKey: String
         get() = providerKey(providerId)
@@ -55,30 +68,30 @@ class SettingsStore(context: Context) {
         o.put(id, Crypto.encrypt(value.trim()))
         val ed = prefs.edit().putString(KEY_PROVIDER_KEYS, o.toString())
         if (id == providerId) ed.putString(KEY_API_KEY, Crypto.encrypt(value.trim()))
-        ed.apply()
+        ed.save()
     }
 
     var platformToken: String
         get() = Crypto.decrypt(prefs.getString(KEY_PLATFORM_TOKEN, "") ?: "")
-        set(v) = prefs.edit().putString(KEY_PLATFORM_TOKEN, Crypto.encrypt(v.trim())).apply()
+        set(v) = prefs.edit().putString(KEY_PLATFORM_TOKEN, Crypto.encrypt(v.trim())).save()
 
     var baseUrl: String
         get() = prefs.getString(KEY_BASE_URL, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_BASE_URL, v.trim().trimEnd('/')).apply()
+        set(v) = prefs.edit().putString(KEY_BASE_URL, v.trim().trimEnd('/')).save()
 
     var apiPath: String
         get() = prefs.getString(KEY_API_PATH, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_API_PATH, v.trim()).apply()
+        set(v) = prefs.edit().putString(KEY_API_PATH, v.trim()).save()
 
     // ---- 模型 / 思考 / 参数 ----
     /** 聊天模型(历史字段名保持不变:model == modelChat) */
     var model: String
         get() = prefs.getString(KEY_MODEL, "deepseek-flash") ?: "deepseek-flash"
-        set(v) = prefs.edit().putString(KEY_MODEL, v.trim()).apply()
+        set(v) = prefs.edit().putString(KEY_MODEL, v.trim()).save()
 
     // ---- 各类任务默认模型(默认全部 deepseek-flash)----
     private fun strOf(key: String, def: String) = prefs.getString(key, def) ?: def
-    private fun setStr(key: String, v: String) = prefs.edit().putString(key, v.trim()).apply()
+    private fun setStr(key: String, v: String) = prefs.edit().putString(key, v.trim()).save()
 
     var modelQuick: String
         get() = strOf(KEY_MODEL_QUICK, "deepseek-flash")
@@ -113,200 +126,200 @@ class SettingsStore(context: Context) {
     /** 应用级系统提示词:每次请求都作为第一条 system 消息注入 */
     var systemPrompt: String
         get() = prefs.getString("system_prompt", "") ?: ""
-        set(v) = prefs.edit().putString("system_prompt", v).apply()
+        set(v) = prefs.edit().putString("system_prompt", v).save()
 
     fun resetPrompts() {
         prefs.edit()
             .remove(KEY_P_TRANSLATE).remove(KEY_P_TITLE).remove(KEY_P_OCR).remove(KEY_P_COMPRESS)
-            .apply()
+            .save()
     }
 
     var thinkingEnabled: Boolean
         get() = prefs.getBoolean(KEY_THINKING, true)
-        set(v) = prefs.edit().putBoolean(KEY_THINKING, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_THINKING, v).save()
 
     /** 旧开关。新安装分开用 webSearch / webRead；没单独存过时沿用这个值。 */
     var webTools: Boolean
         get() = prefs.getBoolean(KEY_WEB_TOOLS, true)
-        set(v) = prefs.edit().putBoolean(KEY_WEB_TOOLS, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_WEB_TOOLS, v).save()
 
     var webSearch: Boolean
         get() = if (prefs.contains(KEY_WEB_SEARCH)) prefs.getBoolean(KEY_WEB_SEARCH, true) else webTools
-        set(v) = prefs.edit().putBoolean(KEY_WEB_SEARCH, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_WEB_SEARCH, v).save()
 
     var webRead: Boolean
         get() = if (prefs.contains(KEY_WEB_READ)) prefs.getBoolean(KEY_WEB_READ, true) else webTools
-        set(v) = prefs.edit().putBoolean(KEY_WEB_READ, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_WEB_READ, v).save()
 
     var notifyUpdate: Boolean
         get() = prefs.getBoolean(KEY_NOTIFY_UPDATE, false)
-        set(v) = prefs.edit().putBoolean(KEY_NOTIFY_UPDATE, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_NOTIFY_UPDATE, v).save()
 
     var notifyReply: Boolean
         get() = prefs.getBoolean(KEY_NOTIFY_REPLY, false)
-        set(v) = prefs.edit().putBoolean(KEY_NOTIFY_REPLY, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_NOTIFY_REPLY, v).save()
 
     /** 代码块按屏幕宽度换行。 */
     var codeWrap: Boolean
         get() = prefs.getBoolean(KEY_CODE_WRAP, true)
-        set(v) = prefs.edit().putBoolean(KEY_CODE_WRAP, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_CODE_WRAP, v).save()
 
     var userAgent: String
         get() = prefs.getString(KEY_UA, "WristChat") ?: "WristChat"
         set(v) {
             val clean = v.replace(Regex("sk-[A-Za-z0-9_\\-]{4,}"), "")
                 .replace("\r", " ").replace("\n", " ").trim().take(120)
-            prefs.edit().putString(KEY_UA, clean.ifBlank { "WristChat" }).apply()
+            prefs.edit().putString(KEY_UA, clean.ifBlank { "WristChat" }).save()
         }
 
     var netTimeoutSec: Int
         get() = prefs.getInt(KEY_NET_TIMEOUT, 90).coerceIn(20, 180)
-        set(v) = prefs.edit().putInt(KEY_NET_TIMEOUT, v.coerceIn(20, 180)).apply()
+        set(v) = prefs.edit().putInt(KEY_NET_TIMEOUT, v.coerceIn(20, 180)).save()
 
     var retryCount: Int
         get() = prefs.getInt(KEY_RETRY, 2).coerceIn(0, 5)
-        set(v) = prefs.edit().putInt(KEY_RETRY, v.coerceIn(0, 5)).apply()
+        set(v) = prefs.edit().putInt(KEY_RETRY, v.coerceIn(0, 5)).save()
 
     var newSessionOnLaunch: Boolean
         get() = prefs.getBoolean(KEY_NEW_ON_LAUNCH, false)
-        set(v) = prefs.edit().putBoolean(KEY_NEW_ON_LAUNCH, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_NEW_ON_LAUNCH, v).save()
 
     var autoCompress: Boolean
         get() = prefs.getBoolean(KEY_AUTO_COMPRESS, true)
-        set(v) = prefs.edit().putBoolean(KEY_AUTO_COMPRESS, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_AUTO_COMPRESS, v).save()
 
     var autoScroll: Boolean
         get() = prefs.getBoolean(KEY_AUTO_SCROLL, true)
-        set(v) = prefs.edit().putBoolean(KEY_AUTO_SCROLL, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_AUTO_SCROLL, v).save()
 
     var crownHaptic: Boolean
         get() = prefs.getBoolean(KEY_CROWN_HAPTIC, false)
-        set(v) = prefs.edit().putBoolean(KEY_CROWN_HAPTIC, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_CROWN_HAPTIC, v).save()
 
     /** 离开应用后，最近任务里不显示界面内容。 */
     var blankInBackground: Boolean
         get() = prefs.getBoolean(KEY_BLANK_BG, false)
-        set(v) = prefs.edit().putBoolean(KEY_BLANK_BG, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_BLANK_BG, v).save()
 
     /** 文字对齐:left / center / right */
     var textAlignMode: String
         get() = prefs.getString(KEY_TEXT_ALIGN, "left") ?: "left"
-        set(v) = prefs.edit().putString(KEY_TEXT_ALIGN, v).apply()
+        set(v) = prefs.edit().putString(KEY_TEXT_ALIGN, v).save()
 
     /** 用户/智能体消息左右位置互换 */
     var messageSwap: Boolean
         get() = prefs.getBoolean(KEY_MSG_SWAP, false)
-        set(v) = prefs.edit().putBoolean(KEY_MSG_SWAP, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_MSG_SWAP, v).save()
 
     /** 每行从右往左读(仅影响文字排版;公式仍是 LaTeX 正常顺序) */
     var textRtl: Boolean
         get() = prefs.getBoolean(KEY_TEXT_RTL, false)
-        set(v) = prefs.edit().putBoolean(KEY_TEXT_RTL, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_TEXT_RTL, v).save()
 
     var reasoningEffort: String
         get() = prefs.getString(KEY_EFFORT, "low") ?: "low"
-        set(v) = prefs.edit().putString(KEY_EFFORT, v).apply()
+        set(v) = prefs.edit().putString(KEY_EFFORT, v).save()
 
     var temperature: Float
         get() = prefs.getFloat(KEY_TEMPERATURE, 1.0f)
-        set(v) = prefs.edit().putFloat(KEY_TEMPERATURE, v).apply()
+        set(v) = prefs.edit().putFloat(KEY_TEMPERATURE, v).save()
 
     var topP: Float
         get() = prefs.getFloat(KEY_TOPP, 1.0f)
-        set(v) = prefs.edit().putFloat(KEY_TOPP, v).apply()
+        set(v) = prefs.edit().putFloat(KEY_TOPP, v).save()
 
     var maxTokens: Int
         get() = prefs.getInt(KEY_MAX_TOKENS, 4096)
-        set(v) = prefs.edit().putInt(KEY_MAX_TOKENS, v).apply()
+        set(v) = prefs.edit().putInt(KEY_MAX_TOKENS, v).save()
 
     var contextWindow: Int
         get() = prefs.getInt(KEY_CONTEXT_WINDOW, 1_000_000)
-        set(v) = prefs.edit().putInt(KEY_CONTEXT_WINDOW, v).apply()
+        set(v) = prefs.edit().putInt(KEY_CONTEXT_WINDOW, v).save()
 
     var compressThreshold: Int
         get() = prefs.getInt(KEY_COMPRESS_THRESHOLD, 85)
-        set(v) = prefs.edit().putInt(KEY_COMPRESS_THRESHOLD, v).apply()
+        set(v) = prefs.edit().putInt(KEY_COMPRESS_THRESHOLD, v).save()
 
     var customPrompt: String
         get() = prefs.getString(KEY_CUSTOM_PROMPT, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_CUSTOM_PROMPT, v).apply()
+        set(v) = prefs.edit().putString(KEY_CUSTOM_PROMPT, v).save()
 
     var memoryAuto: Boolean
         get() = prefs.getBoolean(KEY_MEMORY_AUTO, true)
-        set(v) = prefs.edit().putBoolean(KEY_MEMORY_AUTO, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_MEMORY_AUTO, v).save()
 
     /** 用户关掉「会话占用过多」之后,占用降回 50MB 以下会重新打开。 */
     var storageWarnDismissed: Boolean
         get() = prefs.getBoolean(KEY_STORAGE_WARN_OFF, false)
-        set(v) = prefs.edit().putBoolean(KEY_STORAGE_WARN_OFF, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_STORAGE_WARN_OFF, v).save()
 
     var autoTitle: Boolean // 新会话自动生成标题(默认开)
         get() = prefs.getBoolean(KEY_AUTO_TITLE, true)
-        set(v) = prefs.edit().putBoolean(KEY_AUTO_TITLE, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_AUTO_TITLE, v).save()
 
     // ---- 主题 ----
     var theme: String // light / dark / amoled
         get() = prefs.getString(KEY_THEME, "amoled") ?: "amoled"
-        set(v) = prefs.edit().putString(KEY_THEME, v).apply()
+        set(v) = prefs.edit().putString(KEY_THEME, v).save()
 
     var displayScale: Float // 显示大小 0.9-1.3
         get() = prefs.getFloat(KEY_DISPLAY_SCALE, 1.0f)
-        set(v) = prefs.edit().putFloat(KEY_DISPLAY_SCALE, v).apply()
+        set(v) = prefs.edit().putFloat(KEY_DISPLAY_SCALE, v).save()
 
     // ---- 密码 ----
     var passwordEnabled: Boolean
         get() = prefs.getBoolean(KEY_PASS_ENABLED, false)
-        set(v) = prefs.edit().putBoolean(KEY_PASS_ENABLED, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_PASS_ENABLED, v).save()
 
     var passwordHash: String
         get() = prefs.getString(KEY_PASS_HASH, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_PASS_HASH, v).apply()
+        set(v) = prefs.edit().putString(KEY_PASS_HASH, v).save()
 
     var passwordSalt: String
         get() = prefs.getString(KEY_PASS_SALT, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_PASS_SALT, v).apply()
+        set(v) = prefs.edit().putString(KEY_PASS_SALT, v).save()
 
     var graceLeft: Int // 剩余免密次数
         get() = prefs.getInt(KEY_GRACE_LEFT, 0)
-        set(v) = prefs.edit().putInt(KEY_GRACE_LEFT, v).apply()
+        set(v) = prefs.edit().putInt(KEY_GRACE_LEFT, v).save()
 
     var graceDefault: Int
         get() = prefs.getInt(KEY_GRACE_DEFAULT, 5)
-        set(v) = prefs.edit().putInt(KEY_GRACE_DEFAULT, v).apply()
+        set(v) = prefs.edit().putInt(KEY_GRACE_DEFAULT, v).save()
 
     // 密码锁状态(进程内内存保存,不清持久化): 失败计数/锁定时间
     var lockUntil: Long
         get() = prefs.getLong(KEY_LOCK_UNTIL, 0L)
-        set(v) = prefs.edit().putLong(KEY_LOCK_UNTIL, v).apply()
+        set(v) = prefs.edit().putLong(KEY_LOCK_UNTIL, v).save()
 
     var failCount: Int
         get() = prefs.getInt(KEY_FAIL_COUNT, 0)
-        set(v) = prefs.edit().putInt(KEY_FAIL_COUNT, v).apply()
+        set(v) = prefs.edit().putInt(KEY_FAIL_COUNT, v).save()
 
     var lastFiveInputs: String // "0000,1234,..."
         get() = prefs.getString(KEY_LAST_INPUTS, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_LAST_INPUTS, v).apply()
+        set(v) = prefs.edit().putString(KEY_LAST_INPUTS, v).save()
 
     var pendingReset0000: Boolean
         get() = prefs.getBoolean(KEY_PENDING_RESET, false)
-        set(v) = prefs.edit().putBoolean(KEY_PENDING_RESET, v).apply()
+        set(v) = prefs.edit().putBoolean(KEY_PENDING_RESET, v).save()
 
     // ---- 更新 ----
     var repoOwner: String
         get() = prefs.getString(KEY_REPO_OWNER, "XHR666") ?: "XHR666"
-        set(v) = prefs.edit().putString(KEY_REPO_OWNER, v.trim()).apply()
+        set(v) = prefs.edit().putString(KEY_REPO_OWNER, v.trim()).save()
 
     var repoName: String
         get() = prefs.getString(KEY_REPO_NAME, "wristchat") ?: "wristchat"
-        set(v) = prefs.edit().putString(KEY_REPO_NAME, v.trim()).apply()
+        set(v) = prefs.edit().putString(KEY_REPO_NAME, v.trim()).save()
 
     var lastUpdateCheck: Long
         get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
-        set(v) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, v).apply()
+        set(v) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, v).save()
 
     var updateCooldownMin: Int
         get() = prefs.getInt(KEY_UPDATE_COOLDOWN, 15)
-        set(v) = prefs.edit().putInt(KEY_UPDATE_COOLDOWN, v).apply()
+        set(v) = prefs.edit().putInt(KEY_UPDATE_COOLDOWN, v).save()
 
     // ---- 快捷输入 ----
     fun getQuickInputs(): List<String> {
@@ -318,31 +331,31 @@ class SettingsStore(context: Context) {
     fun setQuickInputs(list: List<String>) {
         val arr = JSONArray()
         list.forEach { arr.put(it) }
-        prefs.edit().putString(KEY_QUICK_INPUTS, arr.toString()).apply()
+        prefs.edit().putString(KEY_QUICK_INPUTS, arr.toString()).save()
     }
 
     // ---- 手机同步 ----
     var syncPin: String
         get() = Crypto.decrypt(prefs.getString(KEY_SYNC_PIN, "") ?: "")
-        set(v) = prefs.edit().putString(KEY_SYNC_PIN, Crypto.encrypt(v)).apply()
+        set(v) = prefs.edit().putString(KEY_SYNC_PIN, Crypto.encrypt(v)).save()
 
     // ---- 本地记账(余额差值) ----
     var versionName: String
         get() = prefs.getString(KEY_VERSION_NAME, "0.1.0") ?: "0.1.0"
-        set(v) = prefs.edit().putString(KEY_VERSION_NAME, v).apply()
+        set(v) = prefs.edit().putString(KEY_VERSION_NAME, v).save()
     var ledgerLastBalance: Double?
         get() = if (prefs.contains(KEY_LEDGER_LAST)) prefs.getFloat(KEY_LEDGER_LAST, 0f).toDouble() else null
         set(v) = prefs.edit().apply {
             if (v == null) remove(KEY_LEDGER_LAST) else putFloat(KEY_LEDGER_LAST, v.toFloat())
-        }.apply()
+        }.save()
 
     var ledgerTodayUsage: Double
         get() = prefs.getFloat(KEY_LEDGER_USAGE, 0f).toDouble()
-        set(v) = prefs.edit().putFloat(KEY_LEDGER_USAGE, v.toFloat()).apply()
+        set(v) = prefs.edit().putFloat(KEY_LEDGER_USAGE, v.toFloat()).save()
 
     var ledgerDate: String
         get() = prefs.getString(KEY_LEDGER_DATE, "") ?: ""
-        set(v) = prefs.edit().putString(KEY_LEDGER_DATE, v).apply()
+        set(v) = prefs.edit().putString(KEY_LEDGER_DATE, v).save()
 
     companion object {
         private const val KEY_PROVIDER = "provider"

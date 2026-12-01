@@ -12,6 +12,7 @@ object FormulaText {
 
     fun fallback(body: String): String {
         if (unsupported(body)) return "（图表，这里画不出来）"
+        if (LatexBodies.isScaffold(body.trim())) return ""
         val pretty = Latex.pretty(body).trim()
         return if (pretty.isNotBlank()) pretty else body.trim()
     }

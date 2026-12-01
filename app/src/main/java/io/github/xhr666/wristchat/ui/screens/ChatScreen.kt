@@ -237,8 +237,8 @@ fun MessageItem(
         val reason = if (streaming && !liveReason.isNullOrEmpty()) liveReason else m.reasoning
         val note = if (streaming && liveTool != null) liveTool else m.toolNote
         val body = if (streaming && liveContent != null) liveContent else m.content
-        if (!isUser && (reason.isNotBlank() || note.isNotBlank())) {
-            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState, note)
+        if (!isUser && (reason.isNotBlank() || note.isNotBlank() || m.citations.isNotBlank())) {
+            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState, note, m.citations)
         }
         Box(
             Modifier
@@ -278,10 +278,6 @@ fun MessageItem(
                         }
                         .padding(horizontal = 4.dp, vertical = 2.dp))
             }
-            if (m.citations.isNotBlank()) {
-                Text(m.citations, color = c.hint, fontSize = 9.sp, lineHeight = 12.sp,
-                    modifier = Modifier.padding(top = 2.dp).widthIn(max = 200.dp))
-            }
         }
     }
 }
@@ -293,6 +289,7 @@ private fun ThinkBlock(
     thinkStartMs: Long,
     listState: androidx.compose.foundation.lazy.LazyListState,
     toolNote: String,
+    citations: String,
 ) {
     val c = LocalWrist.current
     var open by remember(m.ts) { mutableStateOf(false) }
@@ -375,7 +372,7 @@ private fun ThinkBlock(
                     .nestedScroll(gate)
                     .verticalScroll(scroll),
             ) {
-                val segs = io.github.xhr666.wristchat.data.ThinkText.pieces(m.reasoning, toolNote)
+                val segs = io.github.xhr666.wristchat.data.ThinkText.pieces(m.reasoning, toolNote, citations)
                 Column(Modifier.padding(vertical = 4.dp)) {
                     if (segs.isEmpty()) {
                         Text(m.reasoning, color = c.hint, fontSize = 12.sp, lineHeight = 16.sp)

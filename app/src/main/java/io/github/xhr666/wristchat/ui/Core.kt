@@ -271,25 +271,23 @@ private fun CurvedClock() {
  */
 @Composable
 private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
-    var held by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     val info = state.layoutInfo
-    val first = info.visibleItemsInfo.firstOrNull()
-    val arc = if (first == null) null else {
-        val px = RimScroll.metrics(
-            index = state.firstVisibleItemIndex,
-            scrollOffset = state.firstVisibleItemScrollOffset,
-            itemSize = first.size,
-            total = info.totalItemsCount,
-            viewport = info.viewportEndOffset - info.viewportStartOffset,
-            beforePad = info.beforeContentPadding,
-            afterPad = info.afterContentPadding,
-            spacing = info.mainAxisItemSpacing,
-        )
-        if (px == null) null else RimScroll.fromScroll(px.first, px.second, px.third, fromEnd)
-    }
-    val shown = if (arc == null) null else RimScroll.holdArc(held, arc)
-    SideEffect { held = shown }
-    if (shown != null) RimArc(shown.first, shown.second)
+    val can = state.canScrollForward || state.canScrollBackward
+    // 滚到一半 canScroll 会抖一帧。已经显示过就保持，直到内容确实装得下。
+    var show by remember { mutableStateOf(false) }
+    if (can) show = true
+    else if (info.totalItemsCount <= info.visibleItemsInfo.size && state.firstVisibleItemScrollOffset == 0) show = false
+    if (!show) return
+    val first = info.visibleItemsInfo.firstOrNull() ?: return
+    val arc = RimScroll.place(
+        index = state.firstVisibleItemIndex,
+        offset = state.firstVisibleItemScrollOffset,
+        itemSize = first.size,
+        total = info.totalItemsCount,
+        visibleCount = info.visibleItemsInfo.size,
+        fromEnd = fromEnd,
+    ) ?: return
+    RimArc(arc.first, arc.second)
 }
 
 /** 贴圆边的 44° 短弧。列表和弹窗用同一条,不再在弹窗里另画一条竖线。 */

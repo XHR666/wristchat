@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.asImageBitmap
@@ -50,8 +51,8 @@ fun SettingsMenuScreen(settings: SettingsStore) {
     val app = ctx.applicationContext as WristChatApp
     val vm: SettingsViewModel = viewModel(factory = SettingsViewModelFactory(app))
     val warn by vm.sessionWarn.observeAsState(false)
-    var openCat by remember { mutableStateOf<String?>(null) }
-    var sponsorOpen by remember { mutableStateOf(false) }
+    var openCat by rememberSaveable { mutableStateOf<String?>(null) }
+    var sponsorOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
     LaunchedEffect(Unit) { vm.refreshSizes() }
 
@@ -107,10 +108,10 @@ fun SettingsMenuScreen(settings: SettingsStore) {
 fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, onBack: () -> Unit) {
     val dialogs = remember { DialogController() }
     val listState = rememberLazyListState()
-    var syncOpen by remember { mutableStateOf(false) }
-    var logPage by remember { mutableStateOf<String?>(null) }  // crash / anr / run
-    var sponsorOpen by remember { mutableStateOf(false) }
-    var subPage by remember { mutableStateOf<String?>(null) }  // mp_models / mp_prompts
+    var syncOpen by rememberSaveable { mutableStateOf(false) }
+    var logPage by rememberSaveable { mutableStateOf<String?>(null) }  // crash / anr / run
+    var sponsorOpen by rememberSaveable { mutableStateOf(false) }
+    var subPage by rememberSaveable { mutableStateOf<String?>(null) }  // mp_models / mp_prompts
 
     // 分类页/同步页期间锁定横滑翻页:SideEffect 提交后写(不在组合期直接写)
     SideEffect { PagerLock.locked = true }
@@ -124,7 +125,6 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                 actions = { SmallAction("‹") { onBack() } },
                 onHeaderSwipeBack = onBack,
                 scrollIndicator = if (!syncOpen && logPage == null) listState else null) {
-                androidx.compose.runtime.key(settings.rev) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 18.dp, end = 18.dp,
@@ -157,7 +157,6 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                         "mp_models" -> defaultModelRows(settings, dialogs)
                         "mp_prompts" -> promptRows(settings, dialogs)
                     }
-                }
                 }
                 RotaryList(listState, enabled = LocalCurrentPage.current == 3 && !syncOpen && logPage == null)
             }
@@ -229,11 +228,11 @@ private fun LazyListScope.uiPrefRows(s: SettingsStore, d: DialogController) {
 private fun LazyListScope.themePrefRows(s: SettingsStore, d: DialogController) {
     s.rev
     item {
-        val act = LocalContext.current as? android.app.Activity
         WCard("主题", themeName(s.theme)) {
             val ids = listOf("light", "dark", "amoled")
             d.choice("主题", ids.map { themeName(it) }, ids.indexOf(s.theme).coerceAtLeast(0)) { i ->
-                s.theme = ids[i]; act?.recreate()
+                // 颜色从设置版本重组，不重建 Activity。重建会把主题页退回设置根目录。
+                s.theme = ids[i]
             }
         }
     }
@@ -333,6 +332,7 @@ private fun LazyListScope.searchRows(s: SettingsStore, d: DialogController) {
 
 /** 默认模型与提示词:两个入口 */
 private fun LazyListScope.modelsPromptsRows(s: SettingsStore, d: DialogController, openSub: (String) -> Unit) {
+    s.rev
     item { WCard("默认模型", "聊天 / 快速 / 标题 / 翻译 / OCR / 压缩") { openSub("mp_models") } }
     item { WCard("模型参数", "思考 / 温度 / 输出长度") { openSub("pref_model") } }
     item { WCard("提示词", "系统提示词 / 翻译 / 标题 / OCR / 压缩") { openSub("mp_prompts") } }
@@ -353,6 +353,7 @@ private fun LazyListScope.globalModelRow(s: SettingsStore, d: DialogController) 
 
 /** 六个任务模型 */
 private fun LazyListScope.defaultModelRows(s: SettingsStore, d: DialogController) {
+    s.rev
     fun choose(title: String, cur: String, apply: (String) -> Unit) {
         val ms = Providers.resolve(s).models.ifEmpty { listOf("deepseek-flash") }
         d.choice(title, ms, ms.indexOf(cur).coerceAtLeast(0)) { i -> apply(ms[i]) }
@@ -368,6 +369,7 @@ private fun LazyListScope.defaultModelRows(s: SettingsStore, d: DialogController
 
 /** 四段提示词 */
 private fun LazyListScope.promptRows(s: SettingsStore, d: DialogController) {
+    s.rev
     item {
         val cur = s.systemPrompt.ifBlank { s.customPrompt }
         WCard("系统提示词", if (cur.isBlank()) "未设置" else "已设置") {

@@ -22,7 +22,7 @@ object RichText {
     @Volatile private var inited = false
 
     fun bind(tv: TextView, markwon: Markwon, source: String, color: Int) {
-        val text = LatexBodies.normalize(source)
+        val text = LatexBodies.forDisplay(source)
         val parts = StreamRender.split(text)
         val spanned = SpannableStringBuilder()
         for (seg in segments(parts.ready)) {
@@ -75,7 +75,12 @@ object RichText {
         val body = latex.trim()
         if (body.isEmpty() || body.length > 4096) return null
         val soft = LatexBodies.soften(body)
-        return build(tv, body, color) ?: if (soft != body) build(tv, soft, color) else null
+        val asArray = soft
+            .replace("\\begin{aligned}", "\\begin{array}{l}")
+            .replace("\\end{aligned}", "\\end{array}")
+        return build(tv, body, color)
+            ?: if (soft != body) build(tv, soft, color) else null
+            ?: if (asArray != soft) build(tv, asArray, color) else null
     }
 
     private fun build(tv: TextView, latex: String, color: Int): JLatexMathDrawable? {

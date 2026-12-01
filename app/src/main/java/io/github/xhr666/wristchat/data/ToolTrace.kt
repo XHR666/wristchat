@@ -23,7 +23,9 @@ object ToolTrace {
 
     fun fromEvent(root: JSONObject?): String {
         val choice = root?.optJSONArray("choices")?.optJSONObject(0) ?: return ""
+        val delta = choice.optJSONObject("delta")
         val ev = choice.optJSONObject("server_tool_event")
+            ?: delta?.optJSONObject("server_tool_event")
             ?: root.optJSONObject("server_tool_event")
             ?: return ""
         if (ev.optString("type") == "step_reasoning_done") return ""
@@ -44,6 +46,19 @@ object ToolTrace {
                 val text = line(action.optString("type"), strings(action.optJSONArray("queries")), action.optString("url"), true)
                 if (text.isNotEmpty()) lines.add(text)
             }
+        }
+        return lines.take(8).joinToString("\n")
+    }
+
+    /** 引用标题。挂在思考里，不挂在气泡下面。 */
+    fun citationLines(raw: String): String {
+        if (raw.isBlank()) return ""
+        val arr = try { JSONArray(raw) } catch (_: Exception) { return "" }
+        val lines = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i)?.optJSONObject("url_citation") ?: continue
+            val title = c.optString("title").ifBlank { c.optString("url") }
+            if (title.isNotBlank()) lines.add(title)
         }
         return lines.take(8).joinToString("\n")
     }
