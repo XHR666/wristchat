@@ -433,6 +433,8 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
             TextView(ctx2).apply {
                 setTextColor(color)
                 textSize = 14f
+                // 公式图在默认硬件层上经常画不出来，软件层才能稳定嵌进文字。
+                setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
                 setHorizontallyScrolling(!settings.codeWrap)
                 textAlignment = when (settings.textAlignMode) {
                     "center" -> android.view.View.TEXT_ALIGNMENT_CENTER

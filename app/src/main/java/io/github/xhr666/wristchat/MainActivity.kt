@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
     private val foregroundEpoch = androidx.compose.runtime.mutableStateOf(0)
     private val contentCovered = androidx.compose.runtime.mutableStateOf(false)
     private var stoppedAt = 0L
+    private var lastCrownHaptic = 0L
 
     override fun onPause() {
         if (settings.blankInBackground) {
@@ -35,11 +36,6 @@ class MainActivity : ComponentActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         super.onResume()
         RotaryBus.resume()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) RotaryBus.resume()
     }
 
     override fun onStop() {
@@ -92,7 +88,14 @@ class MainActivity : ComponentActivity() {
                     // 向下转表冠 = 内容向下走。覆盖层只换轴、不取反,这里补上方向。
                     RotaryBus.emit((-v * factor).toInt())
                     if (settings.crownHaptic) {
-                        CnWearOverlay.performHapticFeedback(window.decorView, CnWearOverlay.getScrollTick())
+                        val view = window.decorView
+                        val tick = CnWearOverlay.getScrollTick()
+                        // 等这次滚动先送进列表，再震。同步震动会打断正在处理的表冠事件。
+                        view.post {
+                            if (android.os.SystemClock.uptimeMillis() - lastCrownHaptic < 36L) return@post
+                            lastCrownHaptic = android.os.SystemClock.uptimeMillis()
+                            CnWearOverlay.performHapticFeedback(view, tick)
+                        }
                     }
                     return true
                 }

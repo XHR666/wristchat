@@ -72,15 +72,11 @@ object RichText {
     }
 
     private fun formula(tv: TextView, latex: String, color: Int): JLatexMathDrawable? {
-        val body = latex.trim()
-        if (body.isEmpty() || body.length > 4096) return null
-        val soft = LatexBodies.soften(body)
-        val asArray = soft
-            .replace("\\begin{aligned}", "\\begin{array}{l}")
-            .replace("\\end{aligned}", "\\end{array}")
-        return build(tv, body, color)
-            ?: if (soft != body) build(tv, soft, color) else null
-            ?: if (asArray != soft) build(tv, asArray, color) else null
+        if (latex.isBlank() || latex.length > 4096) return null
+        for (tryBody in LatexBodies.attempts(latex)) {
+            build(tv, tryBody, color)?.let { return it }
+        }
+        return null
     }
 
     private fun build(tv: TextView, latex: String, color: Int): JLatexMathDrawable? {

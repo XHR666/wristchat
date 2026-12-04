@@ -65,13 +65,15 @@ object RimScroll {
         visibleCount: Int,
         fromEnd: Boolean,
     ): Pair<Float, Float>? {
-        if (total <= 0 || visibleCount <= 0) return null
-        val span = visibleCount.coerceAtMost(total)
-        val maxStart = (total - span).coerceAtLeast(1)
+        if (total <= 0 || visibleCount < 0) return null
+        // 长度固定。用「当前看见几条」当长度时，表冠一滚看见的条数就变，白条会越来越短，再一帧一帧地闪。
         val into = if (itemSize <= 0) 0f else (offset.toFloat() / itemSize).coerceIn(0f, 1f)
-        var p = ((index.coerceAtLeast(0) + into) / maxStart).coerceIn(0f, 1f)
+        val maxIndex = (total - 1).coerceAtLeast(1)
+        var p = ((index.coerceAtLeast(0) + into) / maxIndex).coerceIn(0f, 1f)
         if (fromEnd) p = 1f - p
-        return thumb(p, (span.toFloat() / total).coerceIn(0f, 1f))
+        val len = 16f
+        val start = (TRACK_SWEEP - len) * p + TRACK_START
+        return start to len
     }
 
     /** 角度变化不到 1.5° 就保持上一帧。避免下半段在两个位置之间来回闪。 */

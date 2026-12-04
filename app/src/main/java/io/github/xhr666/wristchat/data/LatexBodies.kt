@@ -10,7 +10,7 @@ object LatexBodies {
 
     fun ranges(src: String): List<Pair<IntRange, String>> {
         val text = normalize(src)
-        val found = math.findAll(text).map { it.range to prepare(unwrap(it.value)) }.toList()
+        val found = math.findAll(text).map { it.range to unwrap(it.value).trim() }.toList()
         if (found.isNotEmpty()) return found
         return bareLines(text)
     }
@@ -53,6 +53,19 @@ object LatexBodies {
             line.startsWith("\\begin{document}") || line.startsWith("\\end{document}") ||
             line.startsWith("\\maketitle") || line.startsWith("\\title") ||
             line.startsWith("\\author") || line.startsWith("\\date")
+    }
+
+    /** 绘制时按这个顺序试。对齐符 `&` 和 aligned 环境是 JLatexMath 整段失败的常见原因。 */
+    fun attempts(body: String): List<String> {
+        val raw = body.trim()
+        if (raw.isEmpty()) return emptyList()
+        val noAmp = raw.replace("&", "")
+        val soft = soften(noAmp)
+        val flat = soft.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        val array = flat
+            .replace("\\begin{aligned}", "\\begin{array}{l}")
+            .replace("\\end{aligned}", "\\end{array}")
+        return listOf(raw, noAmp, soft, flat, array).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     fun prepare(body: String): String {

@@ -479,6 +479,15 @@ class EngineeringRulesTest {
         assertTrue(lower!!.first > top!!.first)
         val atNewest = RimScroll.place(0, 0, 80, 10, 2, true)
         assertTrue(atNewest!!.first > top.first)
+        val short = RimScroll.place(3, 0, 80, 10, 2, false)!!
+        val long = RimScroll.place(3, 0, 80, 10, 7, false)!!
+        assertEquals(short.second, long.second, 0.01f)
+    }
+
+    @Test fun `L6 对齐符不会留在绘制尝试里`() {
+        val tries = io.github.xhr666.wristchat.data.LatexBodies.attempts("\\begin{aligned} a &= b \\end{aligned}")
+        assertTrue(tries.first().contains("&"))
+        assertTrue(tries.any { !it.contains("&") && it.contains("array") })
     }
 
     @Test fun `L5 文档导言不是公式，换行的反斜杠要留下`() {
