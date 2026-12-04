@@ -1,9 +1,10 @@
 package io.github.xhr666.wristchat.ui
 
 /**
- * 冷启动后第一次左右滑时，邻页如果在手指还按着的时候创建，主线程会卡。
- * 只有已经停稳的那一页才创建内容。滑的过程中新页先空着。
+ * 冷启动后的前几帧只留当前页。
+ * 邻页等首帧画完再预创建，这样第一次左右滑不用在手指按着时才去 new 那一页。
+ * 滑动中已经露出来的页必须有内容，不能空成黑屏。
  */
 object PageWarm {
-    fun showContent(page: Int, settled: Int): Boolean = page == settled
+    fun neighborCount(firstFramesDone: Boolean): Int = if (firstFramesDone) 1 else 0
 }

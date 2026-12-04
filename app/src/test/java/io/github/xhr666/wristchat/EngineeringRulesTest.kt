@@ -511,10 +511,9 @@ class EngineeringRulesTest {
         assertEquals(1, again.count { it.text == "Anthropic says" })
     }
 
-    @Test fun `P1 左右滑时只有停稳的那一页创建内容`() {
-        assertTrue(io.github.xhr666.wristchat.ui.PageWarm.showContent(1, 1))
-        assertFalse(io.github.xhr666.wristchat.ui.PageWarm.showContent(0, 1))
-        assertTrue(io.github.xhr666.wristchat.ui.PageWarm.showContent(0, 0))
+    @Test fun `P1 邻页在首帧之后才预创建，滑动中的页不能是空的`() {
+        assertEquals(0, io.github.xhr666.wristchat.ui.PageWarm.neighborCount(false))
+        assertEquals(1, io.github.xhr666.wristchat.ui.PageWarm.neighborCount(true))
     }
 
     @Test fun `C1 弹窗表冠一格固定像素，连发只算一格`() {

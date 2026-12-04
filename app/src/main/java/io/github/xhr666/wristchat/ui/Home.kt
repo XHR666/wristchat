@@ -71,7 +71,7 @@ fun HomePager(settings: SettingsStore) {
     // 必须用 currentPage:settledPage 在某些情况下不更新,
     // 会导致"进入负一屏即刷新 / 表冠启用判断 / 余额刷新"全部失效(会话列表一直是空的根因)
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
-    val settledPage by remember { derivedStateOf { pagerState.settledPage } }
+    var neighborsReady by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val app = LocalContext.current.applicationContext as WristChatApp
     val chatVm: io.github.xhr666.wristchat.ui.chat.ChatViewModel =
@@ -85,19 +85,25 @@ fun HomePager(settings: SettingsStore) {
     ) {
         HorizontalPager(
             state = pagerState,
+            beyondViewportPageCount = PageWarm.neighborCount(neighborsReady),
             userScrollEnabled = !PagerLock.locked,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             Box(Modifier.fillMaxSize()) {
-                if (PageWarm.showContent(page, settledPage)) {
-                    when (page) {
-                        0 -> SessionsScreen(settings, chatVm, onOpenChat = { scope.launch { pagerState.animateScrollToPage(1) } })
-                        1 -> ChatScreen(settings, chatVm)
-                        2 -> BalanceScreen(settings)
-                        else -> SettingsMenuScreen(settings)
-                    }
+                when (page) {
+                    0 -> SessionsScreen(settings, chatVm, onOpenChat = { scope.launch { pagerState.animateScrollToPage(1) } })
+                    1 -> ChatScreen(settings, chatVm)
+                    2 -> BalanceScreen(settings)
+                    else -> SettingsMenuScreen(settings)
                 }
             }
+        }
+        // 先让当前页画出来，再预创建左右邻页。不在手指滑动的过程中才开始创建。
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            withFrameNanos { }
+            kotlinx.coroutines.delay(400)
+            neighborsReady = true
         }
         // 更新提醒只在空闲后检查,不挡冷启动滑动。通知里不带对话内容。
         LaunchedEffect(Unit) {
