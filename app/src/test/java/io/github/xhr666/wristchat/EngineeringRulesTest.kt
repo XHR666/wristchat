@@ -511,6 +511,23 @@ class EngineeringRulesTest {
         assertEquals(1, again.count { it.text == "Anthropic says" })
     }
 
+    @Test fun `P1 左右滑时只有停稳的那一页创建内容`() {
+        assertTrue(io.github.xhr666.wristchat.ui.PageWarm.showContent(1, 1))
+        assertFalse(io.github.xhr666.wristchat.ui.PageWarm.showContent(0, 1))
+        assertTrue(io.github.xhr666.wristchat.ui.PageWarm.showContent(0, 0))
+    }
+
+    @Test fun `C1 弹窗表冠一格固定像素，连发只算一格`() {
+        val first = io.github.xhr666.wristchat.ui.CrownStep.pixels(8f, 1_000L, 0L)
+        assertEquals(12, first!!.first)
+        assertNull(io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_040L, first.second))
+        assertEquals(-12, io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_100L, first.second)!!.first)
+    }
+
+    @Test fun `H2 表冠震动不用手势开始常量`() {
+        assertTrue(io.github.xhr666.wristchat.ui.CrownHaptic.viewConstant() != io.github.xhr666.wristchat.ui.CrownHaptic.GESTURE_START)
+    }
+
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {
         val atTop = RoundInsets.chordInset(233f, 233f, RoundInsets.topPad(233f))
         val atCenter = RoundInsets.chordInset(233f, 233f, 116.5f)

@@ -8,6 +8,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import cc.star0.wear.lib.cnwearoverlay.runtime.CnWearOverlay
+import io.github.xhr666.wristchat.ui.CrownHaptic
 import io.github.xhr666.wristchat.ui.RotaryBus
 import io.github.xhr666.wristchat.ui.WristAppRoot
 import io.github.xhr666.wristchat.ui.common.ScaleManager
@@ -89,12 +90,10 @@ class MainActivity : ComponentActivity() {
                     RotaryBus.emit((-v * factor).toInt())
                     if (settings.crownHaptic) {
                         val view = window.decorView
-                        val tick = CnWearOverlay.getScrollTick()
-                        // 等这次滚动先送进列表，再震。同步震动会打断正在处理的表冠事件。
                         view.post {
                             if (android.os.SystemClock.uptimeMillis() - lastCrownHaptic < 36L) return@post
                             lastCrownHaptic = android.os.SystemClock.uptimeMillis()
-                            CnWearOverlay.performHapticFeedback(view, tick)
+                            CrownHaptic.buzz(view)
                         }
                     }
                     return true

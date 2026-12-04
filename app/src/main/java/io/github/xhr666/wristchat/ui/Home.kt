@@ -71,6 +71,7 @@ fun HomePager(settings: SettingsStore) {
     // 必须用 currentPage:settledPage 在某些情况下不更新,
     // 会导致"进入负一屏即刷新 / 表冠启用判断 / 余额刷新"全部失效(会话列表一直是空的根因)
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
+    val settledPage by remember { derivedStateOf { pagerState.settledPage } }
     val scope = rememberCoroutineScope()
     val app = LocalContext.current.applicationContext as WristChatApp
     val chatVm: io.github.xhr666.wristchat.ui.chat.ChatViewModel =
@@ -88,11 +89,13 @@ fun HomePager(settings: SettingsStore) {
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             Box(Modifier.fillMaxSize()) {
-                when (page) {
-                    0 -> SessionsScreen(settings, chatVm, onOpenChat = { scope.launch { pagerState.animateScrollToPage(1) } })
-                    1 -> ChatScreen(settings, chatVm)
-                    2 -> BalanceScreen(settings)
-                    else -> SettingsMenuScreen(settings)
+                if (PageWarm.showContent(page, settledPage)) {
+                    when (page) {
+                        0 -> SessionsScreen(settings, chatVm, onOpenChat = { scope.launch { pagerState.animateScrollToPage(1) } })
+                        1 -> ChatScreen(settings, chatVm)
+                        2 -> BalanceScreen(settings)
+                        else -> SettingsMenuScreen(settings)
+                    }
                 }
             }
         }

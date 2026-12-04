@@ -66,7 +66,8 @@ fun CompactDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        DisposableEffect(scroll) {
+        DisposableEffect(Unit) {
+            var lastStepAt = 0L
             val listener = android.view.View.OnGenericMotionListener { _, ev ->
                 val mapped = CnWearOverlay.rotaryEvent(ev)
                 try {
@@ -74,12 +75,14 @@ fun CompactDialog(
                         val axis = mapped.getAxisValue(android.view.MotionEvent.AXIS_SCROLL)
                         val v = if (kotlin.math.abs(axis) > 0.001f) axis
                         else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
-                        if (kotlin.math.abs(v) > 0.001f) {
-                            // 一格表冠大约一行。轴值有时一次给很多，不夹住就会一下到底。
-                            val ticks = v.coerceIn(-1f, 1f)
-                            scope.launch { scroll.scrollBy(-ticks * 16f) }
-                            return@OnGenericMotionListener true
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val step = CrownStep.pixels(v, now, lastStepAt)
+                        if (step != null) {
+                            lastStepAt = step.second
+                            val px = -step.first.toFloat()
+                            scope.launch { scroll.scrollBy(px) }
                         }
+                        if (kotlin.math.abs(v) > 0.001f) return@OnGenericMotionListener true
                     }
                     false
                 } finally {
@@ -133,15 +136,18 @@ fun CompactDialog(
                     }
                 }
                 if (scroll.maxValue > 0) {
-                    Canvas(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(4.dp).padding(vertical = 10.dp).padding(end = 3.dp)) {
-                        val track = size.height
+                    Canvas(Modifier.matchParentSize()) {
+                        val bar = 3.dp.toPx()
+                        val inset = 2.dp.toPx()
+                        val topPad = 10.dp.toPx()
+                        val track = (size.height - topPad * 2).coerceAtLeast(1f)
                         val thumb = (track * 0.28f).coerceIn(16f, track)
-                        val y = (scroll.value / scroll.maxValue.toFloat()) * (track - thumb)
+                        val y = topPad + (scroll.value / scroll.maxValue.toFloat()) * (track - thumb)
                         drawRoundRect(
                             color = Color(0xFFD7DCE1),
-                            topLeft = Offset(0f, y),
-                            size = Size(size.width, thumb),
-                            cornerRadius = CornerRadius(size.width, size.width),
+                            topLeft = Offset(size.width - bar - inset, y),
+                            size = Size(bar, thumb),
+                            cornerRadius = CornerRadius(bar, bar),
                         )
                     }
                 }
