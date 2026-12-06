@@ -2,6 +2,7 @@ package io.github.xhr666.wristchat.ui.lock
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
@@ -72,27 +73,36 @@ fun LockScreen(settings: SettingsStore, onUnlocked: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(c.bg)
-            .padding(8.dp),
+            .background(c.bg),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
     ) {
-        Text("WristChat", color = c.text, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-        Spacer(Modifier.height(24.dp))
-        Text(input.padEnd(4).replace(" ", "●").take(4), color = c.text, fontSize = 30.sp, letterSpacing = androidx.compose.ui.unit.TextUnit(6f, androidx.compose.ui.unit.TextUnitType.Sp))
-        Spacer(Modifier.height(8.dp))
-        Text(hint, color = c.hint, fontSize = 12.sp)
-        Spacer(Modifier.height(20.dp))
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val diameter = minOf(maxWidth.value, maxHeight.value)
+        val key = LockPad.keyDp(diameter).dp
+        val pad = (diameter * 0.04f).dp
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(pad),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+        Text("WristChat", color = c.text, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Spacer(Modifier.height(4.dp))
+        Text(input.padEnd(4).replace(" ", "●").take(4), color = c.text, fontSize = 18.sp, letterSpacing = androidx.compose.ui.unit.TextUnit(6f, androidx.compose.ui.unit.TextUnitType.Sp))
+        Spacer(Modifier.height(2.dp))
+        Text(hint, color = c.hint, fontSize = 11.sp)
+        Spacer(Modifier.height(6.dp))
         val keys = listOf("1","2","3","4","5","6","7","8","9","","0","⌫")
         keys.chunked(3).forEach { rowKeys ->
             Row {
                 rowKeys.forEach { k ->
                     Box(
                         Modifier
-                            .size(46.dp)
-                            .padding(4.dp)
+                            .size(key)
+                            .padding(2.dp)
                             .clip(CircleShape)
-                            .background(c.surface)
+                            .background(if (k.isEmpty()) Color.Transparent else c.surface)
                             .clickable(enabled = !locked && k.isNotEmpty()) {
                                 if (k == "⌫") {
                                     if (input.isNotEmpty()) input = input.dropLast(1)
@@ -104,10 +114,12 @@ fun LockScreen(settings: SettingsStore, onUnlocked: () -> Unit) {
                                 }
                             },
                         contentAlignment = Alignment.Center,
-                    ) { Text(k, color = c.text, fontSize = 22.sp) }
+                    ) { Text(k, color = c.text, fontSize = 16.sp) }
                 }
             }
         }
+        }
+    }
     }
 }
 

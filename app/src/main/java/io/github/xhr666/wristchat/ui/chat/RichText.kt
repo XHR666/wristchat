@@ -41,12 +41,56 @@ object RichText {
     }
 
     private fun appendFormula(tv: TextView, out: SpannableStringBuilder, body: String, color: Int) {
-        val drawable = if (FormulaText.unsupported(body)) null else formula(tv, body, color)
+        if (FormulaText.unsupported(body)) {
+            val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
+            if (plot != null && appendPlot(tv, out, plot.points, color)) return
+            if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
+            out.append(FormulaText.fallback(body))
+            return
+        }
+        val drawable = formula(tv, body, color)
         if (drawable == null) {
             if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
             out.append(FormulaText.fallback(body))
             return
         }
+        appendImage(out, drawable)
+    }
+
+    private fun appendPlot(tv: TextView, out: SpannableStringBuilder, points: List<Pair<Float, Float>>, color: Int): Boolean {
+        return try {
+            val w = (tv.resources.displayMetrics.widthPixels * 0.55f).toInt().coerceIn(120, 220)
+            val h = (w * 0.62f).toInt()
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            paint.color = color
+            paint.strokeWidth = 2.5f
+            paint.style = android.graphics.Paint.Style.STROKE
+            val pad = 8f
+            val xs = points.map { it.first }
+            val ys = points.map { it.second }
+            val minX = xs.min(); val maxX = xs.max()
+            val minY = ys.min(); val maxY = ys.max()
+            val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
+            val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
+            fun mx(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
+            fun my(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
+            val path = android.graphics.Path()
+            points.forEachIndexed { i, p ->
+                if (i == 0) path.moveTo(mx(p.first), my(p.second)) else path.lineTo(mx(p.first), my(p.second))
+            }
+            canvas.drawPath(path, paint)
+            val drawable = android.graphics.drawable.BitmapDrawable(tv.resources, bmp)
+            drawable.setBounds(0, 0, w, h)
+            appendImage(out, drawable)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun appendImage(out: SpannableStringBuilder, drawable: android.graphics.drawable.Drawable) {
         val at = out.length
         out.append('\uFFFC')
         val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BASELINE

@@ -527,6 +527,56 @@ class EngineeringRulesTest {
         assertTrue(io.github.xhr666.wristchat.ui.CrownHaptic.viewConstant() != io.github.xhr666.wristchat.ui.CrownHaptic.GESTURE_START)
     }
 
+    @Test fun `L7 章节命令收成标题，化学式收成下标`() {
+        val shown = io.github.xhr666.wristchat.data.LatexBodies.forDisplay("\\section{反应焓变} 定义为")
+        assertFalse(shown.contains("\\section"))
+        assertTrue(shown.contains("反应焓变"))
+        val tries = io.github.xhr666.wristchat.data.LatexBodies.attempts("\\ce{2H2O}")
+        assertTrue(tries.any { it.contains("H_{2}") && !it.contains("\\ce") })
+    }
+
+    @Test fun `G1 pgfplots 坐标和 x 平方能抽成点`() {
+        val coords = io.github.xhr666.wristchat.data.PgfPlot.series("\\addplot coordinates {(0,0) (1,2) (2,4)};")
+        assertNotNull(coords)
+        assertEquals(3, coords!!.points.size)
+        assertEquals(4f, coords.points[2].second, 0.01f)
+        val curve = io.github.xhr666.wristchat.data.PgfPlot.series("\\addplot[domain=-2:2] {x^2};")
+        assertNotNull(curve)
+        val mid = curve!!.points.minBy { kotlin.math.abs(it.first) }
+        assertEquals(0f, mid.second, 0.05f)
+        assertTrue(curve.points.first().second > 3f)
+    }
+
+    @Test fun `K2 233dp 圆屏上四行密码键落在圆内`() {
+        assertTrue(io.github.xhr666.wristchat.ui.lock.LockPad.fits(233f))
+        assertTrue(io.github.xhr666.wristchat.ui.lock.LockPad.keyDp(233f) <= 32f)
+    }
+
+    @Test fun `L8 化学式进公式，杂命令和汉字不会整段打回纯文本`() {
+        val tries = io.github.xhr666.wristchat.data.LatexBodies.attempts(
+            "\\begin{equation}\\ce{2H2(g) + O2(g) -> 2H2O(l)}\\end{equation}")
+        assertTrue(tries.any {
+            !it.contains("\\ce") && !it.contains("equation") && it.contains("H_{2}") && it.contains("\\rightarrow")
+        })
+        val shown = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "\\section{示例}\n\\ce{2H2(g) + O2(g) -> 2H2O(l)}")
+        assertFalse(shown.contains("\\section"))
+        assertFalse(shown.contains("\\ce"))
+        assertTrue(shown.contains("H_{2}"))
+        val inside = io.github.xhr666.wristchat.data.LatexBodies.forDisplay("\\[\\ce{2H2O}\\]")
+        assertFalse(inside.contains("$"))
+        assertTrue(inside.contains("H_{2}"))
+        val enthalpy = io.github.xhr666.wristchat.data.LatexBodies.safe(
+            "\\Delta_r H^{Θ} = -571.6\\,\\mathrm{kJ\\cdot mol^{-1}}")
+        assertFalse(enthalpy.contains("Θ"))
+        assertFalse(enthalpy.contains("\\mathrm"))
+        assertTrue(enthalpy.contains("\\Theta"))
+        assertTrue(enthalpy.contains("kJ"))
+        val plot = io.github.xhr666.wristchat.data.LatexBodies.extract(
+            "\\begin{axis}\\addplot[domain=-2:2]{x^2};\\end{axis}")
+        assertTrue(plot.any { it.contains("addplot") })
+    }
+
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {
         val atTop = RoundInsets.chordInset(233f, 233f, RoundInsets.topPad(233f))
         val atCenter = RoundInsets.chordInset(233f, 233f, 116.5f)

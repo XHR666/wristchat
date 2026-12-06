@@ -3,7 +3,7 @@ package io.github.xhr666.wristchat.data
 /** 从回复里抽出公式正文，并把 JLatexMath 容易整段失败的命令收成它能画的形式。 */
 object LatexBodies {
     private val math = Regex(
-        """\\begin\{(?:tikzpicture|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}[\s\S]*?\\end\{(?:tikzpicture|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)"""
+        """\\begin\{(?:tikzpicture|axis|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}[\s\S]*?\\end\{(?:tikzpicture|axis|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)"""
     )
 
     fun extract(src: String): List<String> = ranges(src).map { it.second }
@@ -44,8 +44,84 @@ object LatexBodies {
     fun forDisplay(src: String): String {
         var s = normalize(src)
         s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
-        return s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n").trim()
+        return s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
+            .let { replaceCe(prose(it)) }
+            .trim()
     }
+
+    /** `\section{标题}` 这类结构命令不是公式。留在正文里会整段显示成源码。 */
+    fun prose(src: String): String {
+        var s = src
+        s = s.replace(Regex("""\\begin\{(?:itemize|enumerate|description)\}"""), "")
+        s = s.replace(Regex("""\\end\{(?:itemize|enumerate|description)\}"""), "")
+        s = Regex("""\\(?:sub)*section\*?\{([^{}]*)\}""").replace(s) { "\n${it.groupValues[1]}\n" }
+        s = Regex("""\\(?:textbf|textit|emph|textrm)\{([^{}]*)\}""").replace(s) { it.groupValues[1] }
+        s = s.replace(Regex("""\\item\s*"""), "\n• ")
+        return s
+    }
+
+    /** `\ce{2H2O}` 收成公式库能画的下标。 */
+    fun chem(body: String): String {
+        val arrow = body.replace("->", "\\rightarrow").replace("<-", "\\leftarrow")
+        return Regex("""([A-Za-z\)])(\d+)""").replace(arrow) { m ->
+            "${m.groupValues[1]}_{${m.groupValues[2]}}"
+        }
+    }
+
+    /**
+     * 行内的 `\ce` 收成 `$...$`，公式内部的只换成下标，不再套一层美元符。
+     * 套在 `\[...\]` 里面会让公式库把美元符当成语法错误，整段退回纯文本。
+     */
+    fun replaceCe(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var math = 0
+        while (i < src.length) {
+            if (src.startsWith("\\ce{", i)) {
+                val open = i + 3
+                val brace = readBrace(src, open)
+                if (brace == null) {
+                    out.append(src[i])
+                    i++
+                    continue
+                }
+                val body = chem(brace.first)
+                if (math == 0) out.append('$').append(body).append('$') else out.append(body)
+                i = brace.second
+                continue
+            }
+            if (src.startsWith("$$", i)) {
+                math = if (math == 0) 2 else 0
+                out.append("$$")
+                i += 2
+                continue
+            }
+            if (src.startsWith("\\[", i) || src.startsWith("\\(", i)) {
+                math++
+                out.append(src, i, i + 2)
+                i += 2
+                continue
+            }
+            if (src.startsWith("\\]", i) || src.startsWith("\\)", i)) {
+                if (math > 0) math--
+                out.append(src, i, i + 2)
+                i += 2
+                continue
+            }
+            if (src[i] == '$') {
+                math = if (math == 0) 1 else math - 1
+                out.append('$')
+                i++
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    fun inlineCe(src: String): String =
+        Regex("""\\ce\{([^{}]*)\}""").replace(src) { chem(it.groupValues[1]) }
 
     fun isScaffold(line: String): Boolean {
         if (line.startsWith("%")) return true
@@ -59,13 +135,191 @@ object LatexBodies {
     fun attempts(body: String): List<String> {
         val raw = body.trim()
         if (raw.isEmpty()) return emptyList()
-        val noAmp = raw.replace("&", "")
+        val ce = inlineCe(raw)
+        val noAmp = ce.replace("&", "")
         val soft = soften(noAmp)
         val flat = soft.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
         val array = flat
             .replace("\\begin{aligned}", "\\begin{array}{l}")
             .replace("\\end{aligned}", "\\end{array}")
-        return listOf(raw, noAmp, soft, flat, array).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val plain = safe(raw)
+        return listOf(raw, ce, noAmp, soft, flat, array, plain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    /**
+     * 最后一试：去掉公式库不认识的命令和汉字，留下分式、上下标和希腊字母。
+     * 未知字符会让整段公式失败，界面就只能显示纯文本。
+     */
+    fun safe(body: String): String {
+        var s = unicodeMath(inlineCe(body))
+        s = s.replace(Regex("""\\(?:begin|end)\{[^}]*\}"""), " ")
+        s = s.replace("&", " ")
+        s = s.replace(Regex("""\\(?:left|right|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|big|Big|bigg|Bigg)\s*"""), "")
+        s = s.replace(Regex("""\\(?:displaystyle|textstyle|scriptstyle|scriptscriptstyle|limits|nolimits)\b"""), "")
+        for (cmd in listOf("mathrm", "mathbf", "mathit", "mathsf", "mathtt", "text", "mbox", "operatorname", "boldsymbol", "bm", "textbf", "textit", "textrm", "pu", "unit")) {
+            s = unwrapCmd(s, cmd)
+        }
+        s = unwrapTwo(s, "SI")
+        s = unwrapTwo(s, "qty")
+        s = dropColor(s)
+        s = s.replace(Regex("""\\[,;:! ]"""), " ")
+        s = s.replace("\\\\", " ")
+        s = peelUnknown(s)
+        return s.replace(Regex("\\s+"), " ").trim()
+    }
+
+    private val keep = setOf(
+        "frac", "dfrac", "tfrac", "sqrt", "sum", "prod", "int", "iint", "oint", "lim",
+        "sin", "cos", "tan", "log", "ln", "exp", "min", "max",
+        "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+        "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "phi", "chi", "psi", "omega",
+        "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi", "Omega",
+        "times", "cdot", "div", "pm", "mp", "leq", "geq", "neq", "approx", "equiv", "infty",
+        "partial", "nabla", "in", "subset", "cup", "cap", "forall", "exists",
+        "to", "rightarrow", "leftarrow", "Rightarrow", "Leftarrow", "leftrightarrow",
+        "circ", "ominus", "oplus", "otimes", "cdot", "ldots", "cdots", "dots",
+        "overline", "underline", "hat", "bar", "vec", "binom", "over",
+        "quad", "qquad",
+    )
+
+    private fun unicodeMath(src: String): String {
+        val map = listOf(
+            "Δ" to "\\Delta ", "Θ" to "\\Theta ", "θ" to "\\theta ", "α" to "\\alpha ", "β" to "\\beta ",
+            "γ" to "\\gamma ", "δ" to "\\delta ", "ε" to "\\epsilon ", "λ" to "\\lambda ", "μ" to "\\mu ",
+            "π" to "\\pi ", "σ" to "\\sigma ", "φ" to "\\phi ", "ω" to "\\omega ", "Σ" to "\\Sigma ",
+            "Ω" to "\\Omega ", "→" to "\\rightarrow ", "←" to "\\leftarrow ", "⇒" to "\\Rightarrow ",
+            "−" to "-", "·" to "\\cdot ", "×" to "\\times ", "°" to "^{\\circ}",
+        )
+        var s = src
+        for ((u, t) in map) s = s.replace(u, t)
+        val out = StringBuilder(s.length)
+        for (ch in s) if (ch.code < 128) out.append(ch)
+        return out.toString()
+    }
+
+    private fun peelUnknown(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src[i] == '\\' && i + 1 < src.length && src[i + 1].isLetter()) {
+                var j = i + 1
+                while (j < src.length && src[j].isLetter()) j++
+                val name = src.substring(i + 1, j)
+                if (name in keep) {
+                    out.append(src, i, j)
+                    i = j
+                } else {
+                    i = j
+                    while (i < src.length && src[i].isWhitespace()) i++
+                    if (i < src.length && src[i] == '{') {
+                        val (inner, end) = readBrace(src, i) ?: break
+                        out.append(inner)
+                        i = end
+                    }
+                }
+            } else {
+                out.append(src[i])
+                i++
+            }
+        }
+        return out.toString()
+    }
+
+    private fun unwrapCmd(src: String, cmd: String): String {
+        val token = "\\$cmd"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i)) {
+                val after = i + token.length
+                if (after < src.length && src[after].isLetter()) {
+                    out.append(src[i])
+                    i++
+                    continue
+                }
+                var j = after
+                while (j < src.length && src[j].isWhitespace()) j++
+                if (j < src.length && src[j] == '{') {
+                    val brace = readBrace(src, j)
+                    if (brace != null) {
+                        out.append(brace.first)
+                        i = brace.second
+                        continue
+                    }
+                }
+                i = after
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun unwrapTwo(src: String, cmd: String): String {
+        val token = "\\$cmd"
+        var s = src
+        while (true) {
+            val idx = s.indexOf(token)
+            if (idx < 0) return s
+            var i = idx + token.length
+            while (i < s.length && s[i].isWhitespace()) i++
+            val first = if (i < s.length && s[i] == '{') readBrace(s, i) else null
+            if (first == null) {
+                s = s.removeRange(idx, idx + token.length)
+                continue
+            }
+            var k = first.second
+            while (k < s.length && s[k].isWhitespace()) k++
+            val second = if (k < s.length && s[k] == '{') readBrace(s, k) else null
+            val text = if (second != null) first.first + " " + second.first else first.first
+            val end = second?.second ?: first.second
+            s = s.substring(0, idx) + text + s.substring(end)
+        }
+    }
+
+    private fun dropColor(src: String): String {
+        var s = src
+        for (cmd in listOf("\\textcolor", "\\colorbox", "\\color")) {
+            while (true) {
+                val idx = s.indexOf(cmd)
+                if (idx < 0) break
+                var i = idx + cmd.length
+                while (i < s.length && s[i].isWhitespace()) i++
+                if (i < s.length && s[i] == '{') {
+                    val brace = readBrace(s, i) ?: break
+                    i = brace.second
+                }
+                while (i < s.length && s[i].isWhitespace()) i++
+                if (cmd != "\\color" && i < s.length && s[i] == '{') {
+                    val brace = readBrace(s, i) ?: break
+                    s = s.substring(0, idx) + brace.first + s.substring(brace.second)
+                } else {
+                    s = s.removeRange(idx, i)
+                }
+            }
+        }
+        return s
+    }
+
+    private fun readBrace(src: String, open: Int): Pair<String, Int>? {
+        if (open >= src.length || src[open] != '{') return null
+        var depth = 0
+        val inner = StringBuilder()
+        var j = open
+        while (j < src.length) {
+            val ch = src[j]
+            if (ch == '{') {
+                depth++
+                if (depth > 1) inner.append(ch)
+            } else if (ch == '}') {
+                depth--
+                if (depth == 0) return inner.toString() to (j + 1)
+                inner.append(ch)
+            } else inner.append(ch)
+            j++
+        }
+        return null
     }
 
     fun prepare(body: String): String {
@@ -91,7 +345,7 @@ object LatexBodies {
     }
 
     fun soften(body: String): String = body
-        .replace(Regex("""\\operatorname\{([^}]*)\}"""), "\\\\mathrm{$1}")
+        .replace(Regex("""\\operatorname\{([^}]*)\}"""), "\\mathrm{$1}")
         .replace(Regex("""\\text\{([^}]*)\}"""), "$1")
         .replace(Regex("""\\(?:label|tag|nonumber)\{[^}]*\}"""), "")
         .replace("\\begin{align*}", "\\begin{aligned}")
