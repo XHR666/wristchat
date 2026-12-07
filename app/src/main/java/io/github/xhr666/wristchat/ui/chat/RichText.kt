@@ -44,6 +44,7 @@ object RichText {
     fun image(ctx: android.content.Context, body: String, color: Int, textSizePx: Float): android.graphics.Bitmap? {
         return try {
             io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { return chemBitmap(it, color) }
+            LatexBodies.boxText(body)?.let { return textBox(it, color) }
             io.github.xhr666.wristchat.data.TikzSketch.parse(body)?.let { return sketchBitmap(it, color) }
             if (FormulaText.unsupported(body)) {
                 val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body) ?: return null
@@ -162,27 +163,89 @@ object RichText {
                 val c = fig.atoms[b.b]
                 val x1 = mapX(a.x); val y1 = mapY(a.y)
                 val x2 = mapX(c.x); val y2 = mapY(c.y)
-                val dx = y1 - y2
-                val dy = x2 - x1
-                val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
-                val ox = dx / len * 3f
-                val oy = dy / len * 3f
+                val ux = x2 - x1
+                val uy = y2 - y1
+                val len = kotlin.math.hypot(ux.toDouble(), uy.toDouble()).toFloat().coerceAtLeast(1f)
+                val insetA = if (a.text.isBlank()) 0f else 16f
+                val insetB = if (c.text.isBlank()) 0f else 16f
+                val sx = x1 + ux / len * insetA
+                val sy = y1 + uy / len * insetA
+                val ex = x2 - ux / len * insetB
+                val ey = y2 - uy / len * insetB
+                val dx = sy - ey
+                val dy = ex - sx
+                val span = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+                val ox = dx / span * 3f
+                val oy = dy / span * 3f
                 val lines = when (b.order) { 3 -> listOf(-1f, 0f, 1f); 2 -> listOf(-0.7f, 0.7f); else -> listOf(0f) }
                 lines.forEach { k ->
-                    canvas.drawLine(x1 + ox * k, y1 + oy * k, x2 + ox * k, y2 + oy * k, paint)
+                    canvas.drawLine(sx + ox * k, sy + oy * k, ex + ox * k, ey + oy * k, paint)
                 }
             }
-            val text = android.graphics.Paint(paint)
-            text.style = android.graphics.Paint.Style.FILL
-            text.textSize = 22f
-            text.textAlign = android.graphics.Paint.Align.CENTER
             fig.atoms.forEach { a ->
                 if (a.text.isBlank()) return@forEach
-                val label = a.text.removePrefix("\\")
-                val mid = (text.ascent() + text.descent()) / 2f
-                canvas.drawText(label, mapX(a.x), mapY(a.y) - mid, text)
+                drawPieces(canvas, io.github.xhr666.wristchat.data.ChemFig.pieces(a.text), mapX(a.x), mapY(a.y), color)
             }
         }
+    }
+
+    private fun drawPieces(
+        canvas: android.graphics.Canvas,
+        parts: List<io.github.xhr666.wristchat.data.ChemFig.Piece>,
+        cx: Float,
+        cy: Float,
+        color: Int,
+    ) {
+        if (parts.isEmpty()) return
+        val base = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        base.color = color
+        base.textSize = 22f
+        base.textAlign = android.graphics.Paint.Align.LEFT
+        val sub = android.graphics.Paint(base)
+        sub.textSize = 14f
+        var width = 0f
+        parts.forEach { width += if (it.script == 0) base.measureText(it.text) else sub.measureText(it.text) }
+        var x = cx - width / 2f
+        val mid = (base.ascent() + base.descent()) / 2f
+        parts.forEach { p ->
+            val paint = if (p.script == 0) base else sub
+            val y = when (p.script) {
+                -1 -> cy - mid + 8f
+                1 -> cy - mid - 8f
+                else -> cy - mid
+            }
+            canvas.drawText(p.text, x, y, paint)
+            x += paint.measureText(p.text)
+        }
+    }
+
+    private fun textBox(text: String, color: Int): android.graphics.Bitmap {
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = color
+        paint.textSize = 28f
+        val maxW = 280f
+        val lines = ArrayList<String>()
+        var rest = text
+        while (rest.isNotEmpty()) {
+            val count = paint.breakText(rest, true, maxW, null).coerceAtLeast(1)
+            lines += rest.substring(0, count)
+            rest = rest.substring(count)
+        }
+        val lineH = (paint.fontMetrics.descent - paint.fontMetrics.ascent).toInt() + 4
+        val w = (lines.maxOf { paint.measureText(it) } + 28f).toInt().coerceAtLeast(48)
+        val h = lineH * lines.size + 24
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val box = android.graphics.Paint(paint)
+        box.style = android.graphics.Paint.Style.STROKE
+        box.strokeWidth = 2.5f
+        canvas.drawRoundRect(2f, 2f, w - 3f, h - 3f, 8f, 8f, box)
+        var y = 12f - paint.ascent()
+        lines.forEach { line ->
+            canvas.drawText(line, 14f, y, paint)
+            y += lineH
+        }
+        return bmp
     }
 
     private fun sketchBitmap(ops: List<io.github.xhr666.wristchat.data.TikzSketch.Op>, color: Int): android.graphics.Bitmap {

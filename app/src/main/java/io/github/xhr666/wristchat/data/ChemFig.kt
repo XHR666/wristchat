@@ -7,7 +7,46 @@ package io.github.xhr666.wristchat.data
 object ChemFig {
     class Atom(val text: String, val x: Float, val y: Float)
     class Bond(val a: Int, val b: Int, val order: Int)
+    class Piece(val text: String, val script: Int)
     class Fig(val atoms: List<Atom>, val bonds: List<Bond>)
+
+    /** `H_3C` 拆成基线、下标、再基线，供界面把下标画低一截。 */
+    fun pieces(label: String): List<Piece> {
+        val out = ArrayList<Piece>()
+        var i = 0
+        val buf = StringBuilder()
+        fun flush(script: Int) {
+            if (buf.isNotEmpty()) {
+                out += Piece(buf.toString(), script)
+                buf.clear()
+            }
+        }
+        while (i < label.length) {
+            val ch = label[i]
+            if (ch == '_' || ch == '^') {
+                flush(0)
+                val script = if (ch == '_') -1 else 1
+                i++
+                if (i < label.length && label[i] == '{') {
+                    val end = label.indexOf('}', i + 1)
+                    if (end > i) {
+                        out += Piece(label.substring(i + 1, end), script)
+                        i = end + 1
+                        continue
+                    }
+                }
+                if (i < label.length) {
+                    out += Piece(label[i].toString(), script)
+                    i++
+                }
+            } else {
+                buf.append(ch)
+                i++
+            }
+        }
+        flush(0)
+        return out
+    }
 
     private val call = Regex("""\\chemfig\s*(?:\[[^\]]*\])?\s*\{""")
 

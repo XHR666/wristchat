@@ -19,6 +19,7 @@ object LatexBodies {
             append("""\\begin\{""").append(q).append("""\}(?:\[[^\]]*\])?[\s\S]*?\\end\{""").append(q).append("""\}""")
         }
         append("""|\\chemfig\s*(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}""")
+        append("""|\\(?:boxed|fbox)\s*\{(?:[^{}]|\{[^{}]*\})*\}""")
         append("""|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)""")
     })
 
@@ -65,17 +66,89 @@ object LatexBodies {
 
     /** 去掉文档脚手架和代码围栏。这些行不是公式，画失败后会整段源码露在气泡里。 */
     fun forDisplay(src: String): String {
-        var s = normalize(src)
+        val (held, verbs) = holdVerb(normalize(src))
+        var s = held
         s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
         s = s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
         s = prose(s)
         s = slides(s)
+        s = schemes(s)
         s = braceFrac(s)
         s = stripSetup(s)
         s = replaceCe(s)
         s = replaceSi(s)
         s = tables(s)
-        return s.trim()
+        return restoreVerb(s, verbs).trim()
+    }
+
+    /** `\verb|...|` 里的内容是举例，不能再当成命令拆掉。 */
+    fun holdVerb(src: String): Pair<String, List<String>> {
+        val kept = ArrayList<String>()
+        val out = Regex("""\\verb\*?([^a-zA-Z\s])([\s\S]*?)\1""").replace(src) {
+            val n = kept.size
+            kept += it.groupValues[2]
+            "\uE000$n\uE001"
+        }
+        return out to kept
+    }
+
+    fun restoreVerb(src: String, kept: List<String>): String =
+        Regex("""\uE000(\d+)\uE001""").replace(src) { m ->
+            kept.getOrElse(m.groupValues[1].toInt()) { "" }
+        }
+
+    /** 整段方框里是文字（尤其是中文）时，不交给公式库。 */
+    fun boxText(src: String): String? {
+        val inner = unwrapBox(src) ?: return null
+        val text = Regex("""\\text\*?\{([^{}]*)\}""").replace(inner) { it.groupValues[1] }
+            .replace(Regex("""\\[a-zA-Z]+"""), "")
+            .replace("{", "")
+            .replace("}", "")
+            .trim()
+        if (text.isEmpty()) return null
+        val words = inner.contains("\\text") || text.any { it.code in 0x4E00..0x9FFF }
+        return if (words) text else null
+    }
+
+    private fun schemes(src: String): String {
+        var s = src
+        s = s.replace(Regex("""\\schemestart\b"""), "\n")
+        s = s.replace(Regex("""\\schemestop\b"""), "\n")
+        s = s.replace(Regex("""\\\+"""), "\n+\n")
+        s = dropBracedCommand(s, "arrow")
+        return s
+    }
+
+    private fun dropBracedCommand(src: String, cmd: String): String {
+        val token = "\\$cmd"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i) && (i + token.length >= src.length || !src[i + token.length].isLetter())) {
+                var j = i + token.length
+                while (j < src.length && (src[j].isWhitespace() || src[j] == '*')) j++
+                while (j < src.length && src[j] == '[') {
+                    val end = src.indexOf(']', j + 1)
+                    if (end < 0) break
+                    j = end + 1
+                }
+                while (j < src.length && src[j].isWhitespace()) j++
+                if (j < src.length && src[j] == '{') {
+                    val brace = readBrace(src, j)
+                    if (brace != null) {
+                        out.append('\n')
+                        i = brace.second
+                        continue
+                    }
+                }
+                out.append('\n')
+                i = j
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
     }
 
     /** 公式单独成块，前后的文字不能留在同一块里。 */
