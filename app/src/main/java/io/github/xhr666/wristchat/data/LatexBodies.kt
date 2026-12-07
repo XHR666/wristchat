@@ -18,6 +18,7 @@ object LatexBodies {
             val q = Regex.escape(name)
             append("""\\begin\{""").append(q).append("""\}(?:\[[^\]]*\])?[\s\S]*?\\end\{""").append(q).append("""\}""")
         }
+        append("""|\\chemfig\s*(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}""")
         append("""|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)""")
     })
 
@@ -68,6 +69,8 @@ object LatexBodies {
         s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
         s = s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
         s = prose(s)
+        s = slides(s)
+        s = braceFrac(s)
         s = stripSetup(s)
         s = replaceCe(s)
         s = replaceSi(s)
@@ -186,7 +189,7 @@ object LatexBodies {
 
     /** 绘制时按这个顺序试。对齐符 `&` 和 aligned 环境是 JLatexMath 整段失败的常见原因。 */
     fun attempts(body: String): List<String> {
-        val raw = body.trim()
+        val raw = braceFrac(body.trim())
         if (raw.isEmpty()) return emptyList()
         val ce = inlineCe(raw)
         val uni = unicodeMath(ce)
@@ -233,7 +236,7 @@ object LatexBodies {
         "to", "rightarrow", "leftarrow", "Rightarrow", "Leftarrow", "leftrightarrow",
         "circ", "ominus", "oplus", "otimes", "cdot", "ldots", "cdots", "dots",
         "overline", "underline", "hat", "bar", "vec", "binom", "over",
-        "quad", "qquad",
+        "quad", "qquad", "boxed", "fbox",
     )
 
     private fun unicodeMath(src: String): String {
@@ -416,6 +419,108 @@ object LatexBodies {
         raw.startsWith("\\(") && raw.endsWith("\\)") && raw.length >= 4 -> raw.substring(2, raw.length - 2)
         raw.startsWith("$") && raw.endsWith("$") -> raw.substring(1, raw.length - 1)
         else -> raw
+    }
+
+    /** `\frac12`、`\frac{a}b` 收成带花括号的参数，否则分数线经常画不出来。 */
+    fun braceFrac(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith("\\frac", i) && (i + 5 >= src.length || !src[i + 5].isLetter())) {
+                var j = i + 5
+                while (j < src.length && src[j].isWhitespace()) j++
+                val a = readAtom(src, j)
+                if (a != null) {
+                    var k = a.second
+                    while (k < src.length && src[k].isWhitespace()) k++
+                    val b = readAtom(src, k)
+                    if (b != null) {
+                        out.append("\\frac{").append(a.first).append("}{").append(b.first).append("}")
+                        i = b.second
+                        continue
+                    }
+                }
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    /** 整段就是 `\boxed{...}` 时返回里面的内容。夹在别的式子中间则不是外框。 */
+    fun unwrapBox(src: String): String? {
+        val t = src.trim()
+        val token = when {
+            t.startsWith("\\boxed") -> "\\boxed"
+            t.startsWith("\\fbox") -> "\\fbox"
+            else -> return null
+        }
+        var i = token.length
+        if (i < t.length && t[i].isLetter()) return null
+        while (i < t.length && t[i].isWhitespace()) i++
+        val brace = readBrace(t, i) ?: return null
+        if (brace.second != t.length) return null
+        return brace.first
+    }
+
+    private fun readAtom(src: String, i: Int): Pair<String, Int>? {
+        if (i >= src.length) return null
+        if (src[i] == '{') {
+            val brace = readBrace(src, i) ?: return null
+            return brace.first to brace.second
+        }
+        if (src[i].isLetterOrDigit()) return src[i].toString() to (i + 1)
+        return null
+    }
+
+    /** beamer 的页、块和标题收成正文。主题命令不是公式。 */
+    private fun slides(src: String): String {
+        var s = src
+        s = s.replace(Regex("""\\begin\{frame\}(?:<[^>]*>)?(?:\[[^\]]*\])?"""), "")
+        s = s.replace(Regex("""\\end\{frame\}"""), "")
+        s = s.replace(Regex("""\\begin\{(?:alertblock|exampleblock|block)\}\{([^{}]*)\}"""), "\n$1\n")
+        s = s.replace(Regex("""\\end\{(?:alertblock|exampleblock|block)\}"""), "")
+        s = s.replace(Regex("""\\begin\{columns\}(?:\[[^\]]*\])?"""), "")
+        s = s.replace(Regex("""\\end\{columns\}"""), "")
+        s = s.replace(Regex("""\\column(?:<[^>]*>)?(?:\[[^\]]*\])?\{[^}]*\}"""), "")
+        s = liftBraced(s, "frametitle")
+        s = liftBraced(s, "framesubtitle")
+        for (cmd in listOf("usetheme", "usecolortheme", "useinnertheme", "useoutertheme", "setbeamerfont", "setbeamertemplate", "setbeamercolor")) {
+            s = dropBraced(s, cmd)
+        }
+        s = s.replace(Regex("""\\(?:pause|onslide)(?:<[^>]*>)?\b"""), "")
+        s = unwrapOverlay(s, "only")
+        s = unwrapOverlay(s, "visible")
+        s = unwrapOverlay(s, "uncover")
+        s = unwrapOverlay(s, "alert")
+        return s
+    }
+
+    private fun unwrapOverlay(src: String, cmd: String): String {
+        val token = "\\$cmd"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i) && (i + token.length >= src.length || !src[i + token.length].isLetter())) {
+                var j = i + token.length
+                if (j < src.length && src[j] == '<') {
+                    val end = src.indexOf('>', j)
+                    if (end > j) j = end + 1
+                }
+                while (j < src.length && src[j].isWhitespace()) j++
+                if (j < src.length && src[j] == '{') {
+                    val brace = readBrace(src, j)
+                    if (brace != null) {
+                        out.append(brace.first)
+                        i = brace.second
+                        continue
+                    }
+                }
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
     }
 
     private fun stripSetup(src: String): String {

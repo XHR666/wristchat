@@ -43,18 +43,19 @@ object RichText {
     /** 公式画成原尺寸位图。调用方放进可横向滑动的一行，不再和正文挤在一起。 */
     fun image(ctx: android.content.Context, body: String, color: Int, textSizePx: Float): android.graphics.Bitmap? {
         return try {
+            io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { return chemBitmap(it, color) }
+            io.github.xhr666.wristchat.data.TikzSketch.parse(body)?.let { return sketchBitmap(it, color) }
             if (FormulaText.unsupported(body)) {
                 val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body) ?: return null
                 return plotBitmap(ctx.resources, plot.points, color)
             }
             val tv = TextView(ctx)
-            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
-            val drawable = formula(tv, body, color) ?: return null
-            val w = drawable.bounds.width().coerceAtLeast(1)
-            val h = drawable.bounds.height().coerceAtLeast(1)
-            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-            drawable.draw(android.graphics.Canvas(bmp))
-            bmp
+            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx))
+            val drawable = formula(tv, body, color)
+            if (drawable != null) return raster(drawable)
+            val inner = LatexBodies.unwrapBox(body) ?: return null
+            val boxed = formula(tv, inner, color) ?: return null
+            frame(raster(boxed), color)
         } catch (_: Throwable) {
             null
         }
@@ -131,6 +132,129 @@ object RichText {
         out.setSpan(ImageSpan(drawable, align), at, at + 1, 33)
     }
 
+    private fun raster(drawable: android.graphics.drawable.Drawable): android.graphics.Bitmap {
+        val w = drawable.bounds.width().coerceAtLeast(1)
+        val h = drawable.bounds.height().coerceAtLeast(1)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        drawable.draw(android.graphics.Canvas(bmp))
+        return bmp
+    }
+
+    private fun frame(src: android.graphics.Bitmap, color: Int): android.graphics.Bitmap {
+        val pad = io.github.xhr666.wristchat.ui.FormulaInk.PAD
+        val out = android.graphics.Bitmap.createBitmap(src.width + pad * 2, src.height + pad * 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        canvas.drawBitmap(src, pad.toFloat(), pad.toFloat(), null)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.color = color
+        canvas.drawRect(2f, 2f, out.width - 3f, out.height - 3f, paint)
+        return out
+    }
+
+    private fun chemBitmap(fig: io.github.xhr666.wristchat.data.ChemFig.Fig, color: Int): android.graphics.Bitmap {
+        val pts = fig.atoms.map { it.x to it.y }
+        return drawScene(pts, color, 420, 220) { canvas, mapX, mapY, paint ->
+            fig.bonds.forEach { b ->
+                val a = fig.atoms[b.a]
+                val c = fig.atoms[b.b]
+                val x1 = mapX(a.x); val y1 = mapY(a.y)
+                val x2 = mapX(c.x); val y2 = mapY(c.y)
+                val dx = y1 - y2
+                val dy = x2 - x1
+                val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
+                val ox = dx / len * 4f
+                val oy = dy / len * 4f
+                val lines = when (b.order) { 3 -> listOf(-1f, 0f, 1f); 2 -> listOf(-0.7f, 0.7f); else -> listOf(0f) }
+                lines.forEach { k ->
+                    canvas.drawLine(x1 + ox * k, y1 + oy * k, x2 + ox * k, y2 + oy * k, paint)
+                }
+            }
+            val text = android.graphics.Paint(paint)
+            text.style = android.graphics.Paint.Style.FILL
+            text.textSize = 28f
+            text.textAlign = android.graphics.Paint.Align.CENTER
+            fig.atoms.forEach { a ->
+                val label = a.text.removePrefix("\\")
+                canvas.drawText(label, mapX(a.x), mapY(a.y) + 10f, text)
+            }
+        }
+    }
+
+    private fun sketchBitmap(ops: List<io.github.xhr666.wristchat.data.TikzSketch.Op>, color: Int): android.graphics.Bitmap {
+        val pts = ArrayList<Pair<Float, Float>>()
+        ops.forEach { op ->
+            when (op) {
+                is io.github.xhr666.wristchat.data.TikzSketch.Op.Poly -> pts.addAll(op.pts)
+                is io.github.xhr666.wristchat.data.TikzSketch.Op.Curve -> pts.addAll(op.pts)
+                is io.github.xhr666.wristchat.data.TikzSketch.Op.Circle -> {
+                    pts += (op.c.first - op.r) to (op.c.second - op.r)
+                    pts += (op.c.first + op.r) to (op.c.second + op.r)
+                }
+                is io.github.xhr666.wristchat.data.TikzSketch.Op.Label -> pts += op.at
+            }
+        }
+        return drawScene(pts, color, io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(400), 260) { canvas, mapX, mapY, paint ->
+            ops.forEach { op ->
+                when (op) {
+                    is io.github.xhr666.wristchat.data.TikzSketch.Op.Poly -> {
+                        val path = android.graphics.Path()
+                        op.pts.forEachIndexed { i, p ->
+                            if (i == 0) path.moveTo(mapX(p.first), mapY(p.second)) else path.lineTo(mapX(p.first), mapY(p.second))
+                        }
+                        canvas.drawPath(path, paint)
+                    }
+                    is io.github.xhr666.wristchat.data.TikzSketch.Op.Curve -> {
+                        val path = android.graphics.Path()
+                        op.pts.forEachIndexed { i, p ->
+                            if (i == 0) path.moveTo(mapX(p.first), mapY(p.second)) else path.lineTo(mapX(p.first), mapY(p.second))
+                        }
+                        canvas.drawPath(path, paint)
+                    }
+                    is io.github.xhr666.wristchat.data.TikzSketch.Op.Circle -> {
+                        canvas.drawCircle(mapX(op.c.first), mapY(op.c.second), kotlin.math.abs(mapX(op.c.first + op.r) - mapX(op.c.first)), paint)
+                    }
+                    is io.github.xhr666.wristchat.data.TikzSketch.Op.Label -> {
+                        val text = android.graphics.Paint(paint)
+                        text.style = android.graphics.Paint.Style.FILL
+                        text.textSize = 28f
+                        text.textAlign = android.graphics.Paint.Align.CENTER
+                        canvas.drawText(op.text, mapX(op.at.first), mapY(op.at.second), text)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drawScene(
+        pts: List<Pair<Float, Float>>,
+        color: Int,
+        w: Int,
+        h: Int,
+        draw: (android.graphics.Canvas, (Float) -> Float, (Float) -> Float, android.graphics.Paint) -> Unit,
+    ): android.graphics.Bitmap {
+        val bmp = android.graphics.Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = color
+        paint.strokeWidth = 3f
+        paint.style = android.graphics.Paint.Style.STROKE
+        val pad = 28f
+        val xs = pts.map { it.first }
+        val ys = pts.map { it.second }
+        val minX = xs.minOrNull() ?: 0f
+        val maxX = xs.maxOrNull() ?: 1f
+        val minY = ys.minOrNull() ?: 0f
+        val maxY = ys.maxOrNull() ?: 1f
+        val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
+        val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
+        fun mapX(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
+        fun mapY(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
+        draw(canvas, ::mapX, ::mapY, paint)
+        return bmp
+    }
+
     private sealed class Seg {
         data class Md(val text: String) : Seg()
         data class Math(val body: String) : Seg()
@@ -166,9 +290,14 @@ object RichText {
                 inited = true
             }
             val drawable = JLatexMathDrawable.builder(latex)
-                .textSize(tv.textSize)
+                .textSize(io.github.xhr666.wristchat.ui.FormulaInk.paintPx(tv.textSize))
                 .color(color)
-                .padding(1, 0, 1, 0)
+                .padding(
+                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
+                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
+                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
+                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
+                )
                 .build()
             val viewport = tv.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val iw = drawable.intrinsicWidth.coerceAtLeast(1)

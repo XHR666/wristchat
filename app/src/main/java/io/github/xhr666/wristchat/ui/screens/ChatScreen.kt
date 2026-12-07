@@ -43,7 +43,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import io.github.xhr666.wristchat.data.FormulaText
+import io.github.xhr666.wristchat.data.MessageStamp
+import io.github.xhr666.wristchat.ui.ChatFont
 import io.github.xhr666.wristchat.data.LatexBodies
 import io.github.xhr666.wristchat.data.Session
 import io.github.xhr666.wristchat.data.SettingsStore
@@ -261,7 +264,8 @@ fun MessageItem(
                         modifier = Modifier.padding(bottom = 2.dp))
                 }
                 if (body.isBlank() && reason.isBlank() && !isUser) {
-                    Text(if (streaming) "正在输出…" else "思考中…", color = c.hint, fontSize = 12.sp)
+                    Text(if (streaming) "正在输出…" else "思考中…", color = c.hint, fontSize = 12.sp,
+                        fontFamily = chatFamily(settings.chatFont))
                 } else if (body.isNotBlank() || m.imgs.isEmpty()) {
                     MsgContent(body, isUser, markwon, settings, streaming = streaming && !isUser)
                 }
@@ -284,6 +288,10 @@ fun MessageItem(
                         }
                         .padding(horizontal = 4.dp, vertical = 2.dp))
             }
+        }
+        if (settings.showMessageTime) {
+            val stamp = MessageStamp.text(m.ts)
+            if (stamp.isNotEmpty()) Text(stamp, color = c.hint, fontSize = 10.sp, fontFamily = chatFamily(settings.chatFont))
         }
     }
 }
@@ -429,11 +437,15 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         !io.github.xhr666.wristchat.ui.chat.Latex.hasMath(text)) {
         io.github.xhr666.wristchat.ui.chat.TextTransform.reversePerLine(text)
     } else text
+    val color = c.text.toArgbCompat()
     if (streaming) {
-        Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
+        Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
         return
     }
-    val color = c.text.toArgbCompat()
+    if (!settings.latexEnabled) {
+        MdBlock(shown, color, markwon, settings, text)
+        return
+    }
     val laid = LatexBodies.layout(shown)
     if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
         Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
@@ -447,9 +459,21 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
             }
         }
         if (laid.pending.isNotEmpty()) {
-            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
+            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
         }
     }
+}
+
+private fun chatFamily(id: String): FontFamily = when (ChatFont.normalize(id)) {
+    "serif" -> FontFamily.Serif
+    "mono" -> FontFamily.Monospace
+    else -> FontFamily.Default
+}
+
+private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont.normalize(id)) {
+    "serif" -> android.graphics.Typeface.SERIF
+    "mono" -> android.graphics.Typeface.MONOSPACE
+    else -> android.graphics.Typeface.DEFAULT
 }
 
 @Composable
@@ -470,11 +494,13 @@ private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: Settin
                     textDirection = android.view.View.TEXT_DIRECTION_RTL
                     gravity = android.view.Gravity.END
                 }
+                typeface = chatTypeface(settings.chatFont)
             }
         },
         update = { tv ->
             tv.setHorizontallyScrolling(!settings.codeWrap)
             tv.setTextColor(color)
+            tv.typeface = chatTypeface(settings.chatFont)
             tv.text = markwon.toMarkdown(text)
         },
     )

@@ -19,7 +19,10 @@ import io.github.xhr666.wristchat.WristChatApp
 import io.github.xhr666.wristchat.data.SettingsStore
 import io.github.xhr666.wristchat.data.SkillStore
 import io.github.xhr666.wristchat.data.SyncServer
+import io.github.xhr666.wristchat.ui.LocalCurrentPage
 import io.github.xhr666.wristchat.ui.LocalWrist
+import io.github.xhr666.wristchat.ui.RotaryGate
+import io.github.xhr666.wristchat.ui.RotaryScroll
 import io.github.xhr666.wristchat.ui.SmallAction
 import io.github.xhr666.wristchat.ui.roundInset
 import io.github.xhr666.wristchat.ui.common.QrUtil
@@ -75,6 +78,8 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
     }
 
     // 圆屏:顶部返回键要按该高度的弦宽内缩,否则会落在圆外(看不到)
+    val scroll = androidx.compose.foundation.rememberScrollState()
+    RotaryScroll(scroll, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, false))
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
     val w = maxWidth
     val h = maxHeight
@@ -82,7 +87,7 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+            .verticalScroll(scroll)
             .padding(start = topInset, end = topInset, top = 10.dp, bottom = 10.dp)
             .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -135,7 +140,7 @@ private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: Strin
         val o = org.json.JSONObject(body)
         s.temperature = o.optDouble("temperature", 1.0).toFloat().coerceIn(0f, 2f)
         s.topP = o.optDouble("topP", 1.0).toFloat().coerceIn(0f, 1f)
-        s.maxTokens = o.optInt("maxTokens", 4096).coerceIn(256, 65536)
+        s.maxTokens = o.optInt("maxTokens", s.maxTokens).let { if (it <= 0) 0 else it.coerceAtMost(1_000_000) }
         s.thinkingEnabled = o.optBoolean("thinking", true)
         s.reasoningEffort = o.optString("effort", "low")
         s.model = o.optString("model", s.model)

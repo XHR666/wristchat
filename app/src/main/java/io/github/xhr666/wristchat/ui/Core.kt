@@ -506,7 +506,7 @@ fun NativeInput(
 }
 
 @Composable
-fun WToggle(title: String, checked: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
+fun WToggle(title: String, checked: Boolean, modifier: Modifier = Modifier, subtitle: String = "", onChange: (Boolean) -> Unit) {
     val c = LocalWrist.current
     // 不再保存内部状态:取消设置时开关立即回到真实状态;卡片同样带焦点缩放
     Row(
@@ -523,9 +523,12 @@ fun WToggle(title: String, checked: Boolean, modifier: Modifier = Modifier, onCh
     ) {
         Icon(SettingGlyph.of(title), contentDescription = null, tint = c.accent,
             modifier = Modifier.sizeIn(maxWidth = 16.dp, maxHeight = 16.dp).size(16.dp))
-        Text(title, color = c.text, fontSize = 14.5.sp, maxLines = 2,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 8.dp))
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(title, color = c.text, fontSize = 14.5.sp, maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (subtitle.isNotEmpty()) Text(subtitle, color = c.hint, fontSize = 11.sp, lineHeight = 14.sp,
+                modifier = Modifier.padding(top = 2.dp))
+        }
         SmallToggle(checked)
     }
 }

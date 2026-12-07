@@ -91,7 +91,7 @@ fun SettingsMenuScreen(settings: SettingsStore) {
                     }
                 }
             }
-            RotaryList(listState, enabled = LocalCurrentPage.current == 3 && openCat == null && !sponsorOpen)
+            RotaryList(listState, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, openCat != null || sponsorOpen))
         }
         openCat?.let { cat ->
             CategoryScreen(settings, vm, cat) { openCat = null }
@@ -158,7 +158,10 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                         "mp_prompts" -> promptRows(settings, dialogs)
                     }
                 }
-                RotaryList(listState, enabled = LocalCurrentPage.current == 3 && !syncOpen && logPage == null)
+                RotaryList(listState, enabled = RotaryGate.listen(
+                    LocalCurrentPage.current == 3,
+                    syncOpen || logPage != null || subPage != null || sponsorOpen,
+                ))
             }
         }
         // 子页(默认模型 / 提示词):叠在分类页之上,右滑返回露出上一层
@@ -196,6 +199,26 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
 // ---------- 各行内容 ----------
 
 /** 偏好设置:主题、通知、常规、界面、网络。颜色模式在圆表上没有对应能力，不放。 */
+private fun contextLimitLabel(n: Int): String =
+    if (n <= 0) "不限制。输入 0 表示不限制，否则越大越好，推荐 0 或 20 以上"
+    else "最近 $n 条。输入 0 表示不限制，否则越大越好，推荐 0 或 20 以上"
+
+private fun maxTokenLabel(n: Int): String =
+    if (n <= 0) "无限制。留空表示无限制" else "$n。留空表示无限制"
+
+private fun editMaxTokens(s: SettingsStore, d: DialogController) {
+    d.input("最大 Token 数", if (s.maxTokens <= 0) "" else s.maxTokens.toString(), ok = "保存") { raw ->
+        val t = raw.trim()
+        if (t.isEmpty()) {
+            s.maxTokens = 0
+            return@input
+        }
+        val n = t.toIntOrNull()
+        if (n == null || n < 0) d.text("提示", "请输入非负整数，或留空表示无限制")
+        else s.maxTokens = n.coerceAtMost(1_000_000)
+    }
+}
+
 private fun LazyListScope.prefRows(openSub: (String) -> Unit) {
     item { WCard("主题", "浅色 / 深色 / AMOLED") { openSub("pref_theme") } }
     item { WCard("通知", "更新提醒 / 回复完成") { openSub("pref_notify") } }
@@ -206,6 +229,13 @@ private fun LazyListScope.prefRows(openSub: (String) -> Unit) {
 
 private fun LazyListScope.uiPrefRows(s: SettingsStore, d: DialogController) {
     s.rev
+    item { WToggle("启用 LaTeX 渲染", s.latexEnabled, subtitle = "使用 LaTeX 语法渲染数学表达式和公式") { s.latexEnabled = it } }
+    item { WToggle("在消息中显示日期和时间", s.showMessageTime, subtitle = "在每条消息下方显示日期和时间") { s.showMessageTime = it } }
+    item { WCard("聊天字体", ChatFont.label(s.chatFont)) {
+        d.choice("聊天字体", ChatFont.ids.map { ChatFont.label(it) }, ChatFont.ids.indexOf(ChatFont.normalize(s.chatFont))) { i ->
+            s.chatFont = ChatFont.ids[i]
+        }
+    } }
     item { WCard("文字对齐", when (s.textAlignMode) { "center" -> "居中"; "right" -> "右对齐"; else -> "左对齐" }) {
         val opts = listOf("左对齐", "居中", "右对齐")
         val ids = listOf("left", "center", "right")
@@ -280,6 +310,15 @@ private fun LazyListScope.notifyRows(s: SettingsStore, d: DialogController) {
 
 private fun LazyListScope.generalRows(s: SettingsStore, d: DialogController, openSub: (String) -> Unit) {
     s.rev
+    item { WToggle("启用流式输出", s.streamOutput) { s.streamOutput = it } }
+    item { WCard("上下文消息限制", contextLimitLabel(s.contextMessages)) {
+        d.input("上下文消息限制", s.contextMessages.toString(), ok = "保存") { raw ->
+            val n = raw.trim().toIntOrNull()
+            if (n == null || n < 0) d.text("提示", "请输入 0 或正整数。0 表示不限制")
+            else s.contextMessages = n
+        }
+    } }
+    item { WCard("最大 Token 数", maxTokenLabel(s.maxTokens)) { editMaxTokens(s, d) } }
     item { WToggle("启动时新建会话", s.newSessionOnLaunch) { s.newSessionOnLaunch = it } }
     item { WToggle("自动压缩上下文", s.autoCompress) { s.autoCompress = it } }
     if (s.autoCompress) {
@@ -299,8 +338,7 @@ private fun LazyListScope.modelParamRows(s: SettingsStore, d: DialogController) 
         d.choice("思考强度", o, o.indexOf(s.reasoningEffort).coerceAtLeast(0)) { i -> s.reasoningEffort = o[i] } } }
     item { WCard("温度", s.temperature.toString()) { d.num("温度(0-2)", s.temperature, 0f, 2f) { s.temperature = it } } }
     item { WCard("Top P", s.topP.toString()) { d.num("Top P(0-1)", s.topP, 0f, 1f) { s.topP = it } } }
-    item { WCard("最大输出 tokens", if (s.maxTokens <= 0) "不限制" else s.maxTokens.toString()) {
-        d.num("max tokens(0=不限制)", s.maxTokens.toFloat(), 0f, 65536f) { s.maxTokens = it.toInt() } } }
+    item { WCard("最大 Token 数", maxTokenLabel(s.maxTokens)) { editMaxTokens(s, d) } }
     item { WCard("上下文窗口", s.contextWindow.toString()) { d.num("上下文窗口", s.contextWindow.toFloat(), 10000f, 2000000f) { s.contextWindow = it.toInt() } } }
     item { WToggle("自动生成会话标题", s.autoTitle) { s.autoTitle = it } }
 }
@@ -841,7 +879,7 @@ private fun SponsorPage(onBack: () -> Unit) {
     val qr = remember { QrImages.bitmap(url, 240) }
     val dialogs = remember { DialogController() }
     val scroll = androidx.compose.foundation.rememberScrollState()
-    RotaryScroll(scroll, enabled = LocalCurrentPage.current == 3)
+    RotaryScroll(scroll, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, false))
     SwipeBackContainer(onBack = onBack) {
         ScreenScaffold(title = "赞助", actions = { SmallAction("‹") { onBack() } }, onHeaderSwipeBack = onBack) {
             Column(

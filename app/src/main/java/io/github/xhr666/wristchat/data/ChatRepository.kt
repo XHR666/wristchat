@@ -116,11 +116,12 @@ class ChatRepository(
             )
         }
         val systemContent = sysParts.joinToString("\n\n")
-        val preface = ApiTranscript.preface(history)
+        val prior = ContextLimit.tail(history, settings.contextMessages)
+        val preface = ApiTranscript.preface(prior)
         val fullSystem = listOf(systemContent, preface).filter { it.isNotBlank() }.joinToString("\n\n")
 
         val safeHistory = ApiTranscript.build(
-            history,
+            prior,
             ChatMessage(role = "user", content = newUserText, imgs = imageFiles),
         )
         val messages = JSONArray()
@@ -351,7 +352,7 @@ class ChatRepository(
         val base = provider.defaultBaseUrl.trimEnd('/')
         val url = if (settings.providerId == SettingsStore.PROVIDER_DEEPSEEK) "$base/beta/chat/completions"
         else base + provider.defaultPath
-        val safe = ApiTranscript.prepare(history)
+        val safe = ApiTranscript.prepare(ContextLimit.tail(history, settings.contextMessages))
         val messages = JSONArray()
         safe.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.content)) }
         messages.put(JSONObject().put("role", "assistant").put("content", partial).put("prefix", true))

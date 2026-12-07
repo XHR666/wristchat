@@ -230,7 +230,30 @@ class SettingsStore(context: Context) {
 
     var maxTokens: Int
         get() = prefs.getInt(KEY_MAX_TOKENS, 4096)
-        set(v) = prefs.edit().putInt(KEY_MAX_TOKENS, v).save()
+        set(v) = prefs.edit().putInt(KEY_MAX_TOKENS, v.coerceAtLeast(0)).save()
+
+    /** 发给模型的最近消息条数。0 表示不限制。 */
+    var contextMessages: Int
+        get() = prefs.getInt(KEY_CTX_MSGS, 0).coerceAtLeast(0)
+        set(v) = prefs.edit().putInt(KEY_CTX_MSGS, v.coerceAtLeast(0)).save()
+
+    /** 回复是否边生成边显示。关掉后整段回来再显示。 */
+    var streamOutput: Boolean
+        get() = prefs.getBoolean(KEY_STREAM, true)
+        set(v) = prefs.edit().putBoolean(KEY_STREAM, v).save()
+
+    var latexEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LATEX, true)
+        set(v) = prefs.edit().putBoolean(KEY_LATEX, v).save()
+
+    var showMessageTime: Boolean
+        get() = prefs.getBoolean(KEY_MSG_TIME, false)
+        set(v) = prefs.edit().putBoolean(KEY_MSG_TIME, v).save()
+
+    /** default / serif / mono */
+    var chatFont: String
+        get() = io.github.xhr666.wristchat.ui.ChatFont.normalize(prefs.getString(KEY_CHAT_FONT, "default") ?: "default")
+        set(v) = prefs.edit().putString(KEY_CHAT_FONT, io.github.xhr666.wristchat.ui.ChatFont.normalize(v)).save()
 
     var contextWindow: Int
         get() = prefs.getInt(KEY_CONTEXT_WINDOW, 1_000_000)
@@ -460,6 +483,11 @@ Requirements:
         private const val KEY_TEMPERATURE = "temperature"
         private const val KEY_TOPP = "topp"
         private const val KEY_MAX_TOKENS = "max_tokens"
+        private const val KEY_CTX_MSGS = "context_messages"
+        private const val KEY_STREAM = "stream_output"
+        private const val KEY_LATEX = "latex_enabled"
+        private const val KEY_MSG_TIME = "show_message_time"
+        private const val KEY_CHAT_FONT = "chat_font"
         private const val KEY_CONTEXT_WINDOW = "context_window"
         private const val KEY_COMPRESS_THRESHOLD = "compress_threshold"
         private const val KEY_CUSTOM_PROMPT = "custom_prompt"

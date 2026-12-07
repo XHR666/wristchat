@@ -634,6 +634,60 @@ class EngineeringRulesTest {
         assertTrue(wrapped < io.github.xhr666.wristchat.ui.DialogFit.contentMax(170f, 22f, 36f, 20f))
     }
 
+    @Test fun `L11 分数补花括号，外层方框能拆开，beamer 收成正文`() {
+        assertEquals("\\frac{1}{2}", io.github.xhr666.wristchat.data.LatexBodies.braceFrac("\\frac12"))
+        assertEquals("\\frac{a}{b}", io.github.xhr666.wristchat.data.LatexBodies.braceFrac("\\frac{a}{b}"))
+        assertEquals("a+b", io.github.xhr666.wristchat.data.LatexBodies.unwrapBox("\\boxed{a+b}"))
+        assertNull(io.github.xhr666.wristchat.data.LatexBodies.unwrapBox("x+\\boxed{a}"))
+        val slide = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "\\begin{frame}\\frametitle{标题}\\begin{block}{块}a+b\\end{block}\\end{frame}")
+        assertFalse(slide.contains("\\begin{frame}"))
+        assertFalse(slide.contains("\\end{frame}"))
+        assertTrue(slide.contains("标题"))
+        assertTrue(slide.contains("块"))
+        assertTrue(slide.contains("a+b"))
+        assertEquals(52f, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(20f), 0.01f)
+        assertEquals(80f, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(80f), 0.01f)
+        assertTrue(io.github.xhr666.wristchat.ui.FormulaInk.PAD >= 4)
+    }
+
+    @Test fun `G2 chemfig 支链和 tikz 折线能拆成图形`() {
+        val water = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{H-O-H}")
+        assertNotNull(water)
+        assertEquals(3, water!!.atoms.size)
+        assertEquals(2, water.bonds.size)
+        val acid = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{H-C(=O)-OH}")
+        assertNotNull(acid)
+        assertEquals(4, acid!!.atoms.size)
+        assertTrue(acid.bonds.any { it.order == 2 })
+        assertNull(io.github.xhr666.wristchat.data.ChemFig.parse("x+\\chemfig{H-O-H}"))
+        val ops = io.github.xhr666.wristchat.data.TikzSketch.parse("\\draw (0,0) -- (1,1); \\node at (0,1) {A};")
+        assertNotNull(ops)
+        val poly = ops!!.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Poly>().single()
+        assertEquals(2, poly.pts.size)
+        val label = ops.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Label>().single()
+        assertEquals("A", label.text)
+        assertEquals(0f, label.at.first, 0.01f)
+    }
+
+    @Test fun `M1 上下文条数 0 不截断，正数只留最近几条`() {
+        val all = (1..5).map { io.github.xhr666.wristchat.data.ChatMessage(role = "user", content = it.toString()) }
+        assertEquals(5, io.github.xhr666.wristchat.data.ContextLimit.tail(all, 0).size)
+        assertEquals(listOf("4", "5"), io.github.xhr666.wristchat.data.ContextLimit.tail(all, 2).map { it.content })
+        assertEquals("", io.github.xhr666.wristchat.data.MessageStamp.text(0L))
+        val stamp = io.github.xhr666.wristchat.data.MessageStamp.text(1_704_067_200_000L)
+        assertTrue(stamp.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}")))
+    }
+
+    @Test fun `C2 被盖住的列表不能再听表冠，字体只认三种`() {
+        assertFalse(io.github.xhr666.wristchat.ui.RotaryGate.listen(true, true))
+        assertTrue(io.github.xhr666.wristchat.ui.RotaryGate.listen(true, false))
+        assertFalse(io.github.xhr666.wristchat.ui.RotaryGate.listen(false, false))
+        assertEquals("衬线体", io.github.xhr666.wristchat.ui.ChatFont.label("serif"))
+        assertEquals("等宽字体", io.github.xhr666.wristchat.ui.ChatFont.label("mono"))
+        assertEquals("默认", io.github.xhr666.wristchat.ui.ChatFont.label("nope"))
+    }
+
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {
         val atTop = RoundInsets.chordInset(233f, 233f, RoundInsets.topPad(233f))
         val atCenter = RoundInsets.chordInset(233f, 233f, 116.5f)

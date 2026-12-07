@@ -202,7 +202,7 @@ button:active{opacity:.85}
 <h2>对话参数</h2>
 <label>温度 (0-2)</label><input id="temperature" type="number" step="0.1" min="0" max="2">
 <label>Top P (0-1)</label><input id="topP" type="number" step="0.05" min="0" max="1">
-<label>最大输出 tokens</label><input id="maxTokens" type="number" min="256" max="65536">
+<label>最大 Token 数（留空表示无限制）</label><input id="maxTokens" type="number" min="0" max="1000000" placeholder="留空表示无限制">
 <label>思考模式</label><select id="thinking"><option value="true">开</option><option value="false">关</option></select>
 <label>思考强度</label><select id="effort"><option value="low">低</option><option value="high">高</option><option value="max">最大</option></select>
 <label>模型</label><input id="model" placeholder="deepseek-flash">
@@ -236,7 +236,7 @@ function load(){
   fetch('/api/config?pin='+CUR).then(function(r){return r.json()}).then(function(j){
     if(!j.ok){show(j.error||'密钥错误','err');return}
     var c=j.config;
-    set('temperature',c.temperature);set('topP',c.topP);set('maxTokens',c.maxTokens);
+    set('temperature',c.temperature);set('topP',c.topP);set('maxTokens',c.maxTokens>0?c.maxTokens:'');
     document.getElementById('thinking').value=String(c.thinking);
     document.getElementById('effort').value=c.effort;
     set('model',c.model);set('provider',c.provider);set('baseUrl',c.baseUrl);set('apiPath',c.apiPath);
@@ -250,10 +250,11 @@ function load(){
 function set(id,v){var el=document.getElementById(id);if(el){el.value=(v===undefined||v===null)?'':v}}
 function save(){
   if(CUR.length!==4){show('请先连接','err','msg2');return}
-  var body={
+    var rawTok=document.getElementById('maxTokens').value.trim();
+    var body={
     temperature:parseFloat(document.getElementById('temperature').value)||1,
     topP:parseFloat(document.getElementById('topP').value)||1,
-    maxTokens:parseInt(document.getElementById('maxTokens').value)||4096,
+    maxTokens:rawTok===''?0:(parseInt(rawTok)||0),
     thinking:document.getElementById('thinking').value==='true',
     effort:document.getElementById('effort').value,
     model:document.getElementById('model').value.trim(),

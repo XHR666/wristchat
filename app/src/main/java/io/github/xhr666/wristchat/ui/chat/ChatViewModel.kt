@@ -355,7 +355,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 enableMemory = settings.memoryAuto && settings.providerId == SettingsStore.PROVIDER_DEEPSEEK,
                 modelOverride = modelOverride,
                 onStatus = { _status.postValue(it) },
-                onPartial = { c, r, note ->
+                onPartial = if (settings.streamOutput) { c, r, note ->
                     _liveContent.postValue(c)
                     _liveReason.postValue(r)
                     _liveTool.postValue(note)
@@ -363,7 +363,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         thinkStart = System.currentTimeMillis()
                         _thinkStart.postValue(thinkStart)
                     }
-                })
+                } else null,
+            )
             keep.cancel()
             when (result) {
                 is ChatResult.Success -> {
@@ -425,7 +426,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val result = repo.continuePartial(history, partial, onStatus = { _status.value = it }) { extra ->
-                updates.trySend(extra)
+                if (settings.streamOutput) updates.trySend(extra)
             }
             updates.close()
             paint.join()
