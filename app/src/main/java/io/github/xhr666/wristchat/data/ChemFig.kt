@@ -19,7 +19,23 @@ object ChemFig {
         val rest = src.removeRange(m.range.first, body.second).trim()
         if (rest.isNotEmpty()) return null
         val fig = layout(body.first)
-        return if (fig.atoms.isEmpty()) null else fig
+        return if (fig.atoms.isEmpty() || !fig.usable(body.first)) null else fig
+    }
+
+    /** 按键长估画布。水平的小分子不要再铺成一块高空白。 */
+    fun canvas(fig: Fig): Pair<Int, Int> {
+        val xs = fig.atoms.map { it.x }
+        val ys = fig.atoms.map { it.y }
+        val spanX = (xs.max() - xs.min()).coerceAtLeast(0.35f)
+        val spanY = (ys.max() - ys.min()).coerceAtLeast(0.35f)
+        val w = (spanX * 56f + 72f).toInt().coerceIn(96, 480)
+        val h = (spanY * 56f + 64f).toInt().coerceIn(72, 280)
+        return w to h
+    }
+
+    private fun Fig.usable(body: String): Boolean {
+        val expectsBond = body.any { it == '-' || it == '=' || it == '~' || it == '*' }
+        return !expectsBond || bonds.isNotEmpty()
     }
 
     private fun layout(body: String): Fig {
@@ -54,12 +70,22 @@ object ChemFig {
                     if (i < s.length && s[i] == ')') i++
                     continue
                 }
+                if (s[i] == '*') {
+                    val placed = ring(cx, cy)
+                    if (!placed) return
+                    prevI = atoms.lastIndex
+                    cx = atoms[prevI].x
+                    cy = atoms[prevI].y
+                    first = false
+                    continue
+                }
                 ang = takeAngle(ang)
                 val order = when {
                     i < s.length && s[i] in "-=~" -> takeBond()
                     first -> 0
                     else -> return
                 }
+                skipBracket()
                 ang = takeAngle(ang)
                 val text = takeAtom() ?: return
                 val nx: Float
@@ -104,6 +130,55 @@ object ChemFig {
             return order
         }
 
+        fun ring(cx: Float, cy: Float): Boolean {
+            i++
+            val start = i
+            while (i < s.length && s[i].isDigit()) i++
+            val n = s.substring(start, i).toIntOrNull() ?: return false
+            if (n < 3) return false
+            skip()
+            if (i >= s.length || s[i] != '(') return false
+            i++
+            val orders = ArrayList<Int>()
+            val labels = ArrayList<String>()
+            while (i < s.length && s[i] != ')') {
+                skip()
+                if (i >= s.length || s[i] == ')') break
+                when {
+                    s[i] in "-=~" -> orders += takeBond()
+                    s[i] == '[' -> skipBracket()
+                    s[i].isLetter() || s[i] == '\\' || s[i] == '{' -> {
+                        val text = takeAtom() ?: return false
+                        labels += text
+                    }
+                    else -> return false
+                }
+            }
+            if (i < s.length && s[i] == ')') i++
+            val base = atoms.size
+            val radius = 1f
+            for (k in 0 until n) {
+                val deg = -90.0 + 360.0 * k / n
+                val rad = Math.toRadians(deg)
+                atoms += Atom(
+                    labels.getOrElse(k) { "" },
+                    cx + kotlin.math.cos(rad).toFloat() * radius,
+                    cy + kotlin.math.sin(rad).toFloat() * radius,
+                )
+            }
+            for (k in 0 until n) {
+                bonds += Bond(base + k, base + (k + 1) % n, orders.getOrElse(k) { 1 })
+            }
+            return true
+        }
+
+        fun skipBracket() {
+            if (i >= s.length || s[i] != '[') return
+            if (s.startsWith("[:", i)) return
+            val end = s.indexOf(']', i + 1)
+            if (end > i) i = end + 1
+        }
+
         fun takeAtom(): String? {
             skip()
             if (i >= s.length) return null
@@ -114,18 +189,24 @@ object ChemFig {
             }
             if (s[i] != '\\' && !s[i].isLetter()) return null
             val start = i
-            if (s[i] == '\\') {
-                i++
-                while (i < s.length && s[i].isLetter()) i++
-            } else {
-                while (i < s.length && s[i].isLetter()) i++
-            }
-            if (i < s.length && (s[i] == '_' || s[i] == '^')) {
-                i++
-                if (i < s.length && s[i] == '{') {
-                    val brace = readBrace(s, i)
-                    if (brace != null) i = brace.second else if (i < s.length) i++
-                } else if (i < s.length) i++
+            while (i < s.length) {
+                when {
+                    s[i] == '\\' -> {
+                        i++
+                        while (i < s.length && s[i].isLetter()) i++
+                    }
+                    s[i].isLetter() -> while (i < s.length && s[i].isLetter()) i++
+                    s[i] == '_' || s[i] == '^' -> {
+                        i++
+                        if (i < s.length && s[i] == '{') {
+                            val brace = readBrace(s, i) ?: return s.substring(start, i).ifBlank { null }
+                            i = brace.second
+                        } else if (i < s.length && s[i].isLetterOrDigit()) {
+                            i++
+                        }
+                    }
+                    else -> break
+                }
             }
             return s.substring(start, i).ifBlank { null }
         }

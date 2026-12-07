@@ -154,8 +154,9 @@ object RichText {
     }
 
     private fun chemBitmap(fig: io.github.xhr666.wristchat.data.ChemFig.Fig, color: Int): android.graphics.Bitmap {
+        val (w, h) = io.github.xhr666.wristchat.data.ChemFig.canvas(fig)
         val pts = fig.atoms.map { it.x to it.y }
-        return drawScene(pts, color, 420, 220) { canvas, mapX, mapY, paint ->
+        return drawScene(pts, color, w, h) { canvas, mapX, mapY, paint ->
             fig.bonds.forEach { b ->
                 val a = fig.atoms[b.a]
                 val c = fig.atoms[b.b]
@@ -164,8 +165,8 @@ object RichText {
                 val dx = y1 - y2
                 val dy = x2 - x1
                 val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
-                val ox = dx / len * 4f
-                val oy = dy / len * 4f
+                val ox = dx / len * 3f
+                val oy = dy / len * 3f
                 val lines = when (b.order) { 3 -> listOf(-1f, 0f, 1f); 2 -> listOf(-0.7f, 0.7f); else -> listOf(0f) }
                 lines.forEach { k ->
                     canvas.drawLine(x1 + ox * k, y1 + oy * k, x2 + ox * k, y2 + oy * k, paint)
@@ -173,11 +174,13 @@ object RichText {
             }
             val text = android.graphics.Paint(paint)
             text.style = android.graphics.Paint.Style.FILL
-            text.textSize = 28f
+            text.textSize = 22f
             text.textAlign = android.graphics.Paint.Align.CENTER
             fig.atoms.forEach { a ->
+                if (a.text.isBlank()) return@forEach
                 val label = a.text.removePrefix("\\")
-                canvas.drawText(label, mapX(a.x), mapY(a.y) + 10f, text)
+                val mid = (text.ascent() + text.descent()) / 2f
+                canvas.drawText(label, mapX(a.x), mapY(a.y) - mid, text)
             }
         }
     }
@@ -240,17 +243,17 @@ object RichText {
         paint.color = color
         paint.strokeWidth = 3f
         paint.style = android.graphics.Paint.Style.STROKE
-        val pad = 28f
+        val pad = 24f
         val xs = pts.map { it.first }
         val ys = pts.map { it.second }
         val minX = xs.minOrNull() ?: 0f
         val maxX = xs.maxOrNull() ?: 1f
         val minY = ys.minOrNull() ?: 0f
         val maxY = ys.maxOrNull() ?: 1f
-        val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
-        val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
-        fun mapX(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
-        fun mapY(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
+        val dx = maxX - minX
+        val dy = maxY - minY
+        fun mapX(x: Float) = if (dx < 1e-3f) w / 2f else pad + (x - minX) / dx * (w - 2 * pad)
+        fun mapY(y: Float) = if (dy < 1e-3f) h / 2f else h - pad - (y - minY) / dy * (h - 2 * pad)
         draw(canvas, ::mapX, ::mapY, paint)
         return bmp
     }
