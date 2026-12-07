@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +19,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -102,36 +102,61 @@ fun CompactDialog(
             )
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val hasActions = confirmText != null || dismissText != null
+            val titleSlot = 44f
+            val actionSlot = if (hasActions) 36f else 0f
+            val padSlot = 20f
+            val contentCap = DialogFit.contentMax(maxH.value, titleSlot, actionSlot, padSlot).dp
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = c.surface,
                 shadowElevation = 0.dp,
-                modifier = Modifier.widthIn(min = 150.dp, max = maxW.dp).heightIn(max = maxH),
+                modifier = Modifier.widthIn(min = 150.dp, max = maxW.dp),
             ) {
                 Box {
-                Column(Modifier.padding(start = 14.dp, end = 18.dp, top = 12.dp, bottom = 12.dp)) {
+                Column(
+                    Modifier
+                        .heightIn(max = maxH)
+                        .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
+                ) {
                     Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(max = (maxH - 96.dp).coerceAtLeast(28.dp)),
+                            .weight(1f, fill = false)
+                            .heightIn(max = contentCap),
                     ) {
                         CompositionLocalProvider(LocalDialogScroll provides scroll) { content() }
                     }
-                    if (confirmText != null || dismissText != null) {
-                        Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.Center) {
-                        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    if (hasActions) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             if (dismissText != null) {
-                                TextButton(onClick = onDismissButton ?: onDismiss) { Text(dismissText, color = c.hint, fontSize = 13.sp) }
+                                Text(
+                                    dismissText,
+                                    color = c.hint,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier
+                                        .clickable { (onDismissButton ?: onDismiss).invoke() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
                             }
                             if (confirmText != null) {
-                                TextButton(onClick = onConfirm ?: {}, enabled = confirmEnabled) {
-                                    Text(confirmText, color = if (confirmEnabled) c.accent else c.hint, fontSize = 13.sp)
-                                }
+                                Text(
+                                    confirmText,
+                                    color = if (confirmEnabled) c.accent else c.hint,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier
+                                        .clickable(enabled = confirmEnabled) { onConfirm?.invoke() }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
                             }
-                        }
                         }
                     }
                 }

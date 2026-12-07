@@ -39,12 +39,18 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
+import io.github.xhr666.wristchat.data.FormulaText
+import io.github.xhr666.wristchat.data.LatexBodies
 import io.github.xhr666.wristchat.data.Session
 import io.github.xhr666.wristchat.data.SettingsStore
 import io.github.xhr666.wristchat.ui.*
 import io.github.xhr666.wristchat.ui.chat.ChatViewModel
 import io.github.xhr666.wristchat.ui.chat.RichText
+import androidx.compose.ui.viewinterop.AndroidView
 import io.noties.markwon.Markwon
 import kotlinx.coroutines.launch
 
@@ -428,7 +434,28 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         return
     }
     val color = c.text.toArgbCompat()
+    val laid = LatexBodies.layout(shown)
+    if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
+        Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        laid.blocks.forEach { block ->
+            when (block) {
+                is LatexBodies.Block.Md -> MdBlock(block.text, color, markwon, settings, text)
+                is LatexBodies.Block.Math -> MathBlock(block.body, color)
+            }
+        }
+        if (laid.pending.isNotEmpty()) {
+            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
     AndroidView(
+        modifier = Modifier.fillMaxWidth(),
         factory = { ctx2 ->
             TextView(ctx2).apply {
                 setTextColor(color)
@@ -439,7 +466,7 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
                     "right" -> android.view.View.TEXT_ALIGNMENT_VIEW_END
                     else -> android.view.View.TEXT_ALIGNMENT_VIEW_START
                 }
-                if (settings.textRtl && !io.github.xhr666.wristchat.ui.chat.Latex.hasMath(text)) {
+                if (settings.textRtl && !io.github.xhr666.wristchat.ui.chat.Latex.hasMath(raw)) {
                     textDirection = android.view.View.TEXT_DIRECTION_RTL
                     gravity = android.view.Gravity.END
                 }
@@ -447,9 +474,30 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         },
         update = { tv ->
             tv.setHorizontallyScrolling(!settings.codeWrap)
-            RichText.bind(tv, markwon, shown, color)
+            tv.setTextColor(color)
+            tv.text = markwon.toMarkdown(text)
         },
     )
+}
+
+@Composable
+private fun MathBlock(body: String, color: Int) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val textPx = with(density) { 16.sp.toPx() }
+    val bmp = remember(body, color, textPx) { RichText.image(ctx, body, color, textPx) }
+    if (bmp == null) {
+        val fallback = FormulaText.fallback(body)
+        if (fallback.isNotEmpty()) Text(fallback, color = Color(color), fontSize = 14.sp, lineHeight = 18.sp)
+        return
+    }
+    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "公式",
+            modifier = Modifier.size(with(density) { bmp.width.toDp() }, with(density) { bmp.height.toDp() }),
+        )
+    }
 }
 
 private fun Color.toArgbCompat(): Int = android.graphics.Color.argb(

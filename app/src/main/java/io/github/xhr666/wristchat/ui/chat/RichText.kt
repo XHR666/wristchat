@@ -40,6 +40,26 @@ object RichText {
         tv.movementMethod = LinkMovementMethod.getInstance()
     }
 
+    /** 公式画成原尺寸位图。调用方放进可横向滑动的一行，不再和正文挤在一起。 */
+    fun image(ctx: android.content.Context, body: String, color: Int, textSizePx: Float): android.graphics.Bitmap? {
+        return try {
+            if (FormulaText.unsupported(body)) {
+                val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body) ?: return null
+                return plotBitmap(ctx.resources, plot.points, color)
+            }
+            val tv = TextView(ctx)
+            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
+            val drawable = formula(tv, body, color) ?: return null
+            val w = drawable.bounds.width().coerceAtLeast(1)
+            val h = drawable.bounds.height().coerceAtLeast(1)
+            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            drawable.draw(android.graphics.Canvas(bmp))
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     private fun appendFormula(tv: TextView, out: SpannableStringBuilder, body: String, color: Int) {
         if (FormulaText.unsupported(body)) {
             val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
@@ -59,35 +79,49 @@ object RichText {
 
     private fun appendPlot(tv: TextView, out: SpannableStringBuilder, points: List<Pair<Float, Float>>, color: Int): Boolean {
         return try {
-            val w = (tv.resources.displayMetrics.widthPixels * 0.55f).toInt().coerceIn(120, 220)
-            val h = (w * 0.62f).toInt()
-            val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bmp)
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            paint.color = color
-            paint.strokeWidth = 2.5f
-            paint.style = android.graphics.Paint.Style.STROKE
-            val pad = 8f
-            val xs = points.map { it.first }
-            val ys = points.map { it.second }
-            val minX = xs.min(); val maxX = xs.max()
-            val minY = ys.min(); val maxY = ys.max()
-            val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
-            val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
-            fun mx(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
-            fun my(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
-            val path = android.graphics.Path()
-            points.forEachIndexed { i, p ->
-                if (i == 0) path.moveTo(mx(p.first), my(p.second)) else path.lineTo(mx(p.first), my(p.second))
-            }
-            canvas.drawPath(path, paint)
+            val bmp = plotBitmap(tv.resources, points, color) ?: return false
             val drawable = android.graphics.drawable.BitmapDrawable(tv.resources, bmp)
-            drawable.setBounds(0, 0, w, h)
+            drawable.setBounds(0, 0, bmp.width, bmp.height)
             appendImage(out, drawable)
             true
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private fun plotBitmap(res: android.content.res.Resources, points: List<Pair<Float, Float>>, color: Int): android.graphics.Bitmap? {
+        if (points.size < 2) return null
+        val viewport = res.displayMetrics.widthPixels
+        val w = io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(viewport)
+        val h = (w * 0.62f).toInt().coerceAtLeast(1)
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.color = color
+        paint.strokeWidth = 3f
+        paint.style = android.graphics.Paint.Style.STROKE
+        val pad = 16f
+        val xs = points.map { it.first }
+        val ys = points.map { it.second }
+        val minX = xs.min(); val maxX = xs.max()
+        val minY = ys.min(); val maxY = ys.max()
+        val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
+        val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
+        fun mx(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
+        fun my(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
+        val axis = android.graphics.Paint(paint)
+        axis.strokeWidth = 1.5f
+        axis.color = (color and 0x00FFFFFF) or 0x66000000
+        val zeroY = my(0f).coerceIn(pad, h - pad)
+        val zeroX = mx(0f).coerceIn(pad, w - pad)
+        canvas.drawLine(pad, zeroY, w - pad, zeroY, axis)
+        canvas.drawLine(zeroX, pad, zeroX, h - pad, axis)
+        val path = android.graphics.Path()
+        points.forEachIndexed { i, p ->
+            if (i == 0) path.moveTo(mx(p.first), my(p.second)) else path.lineTo(mx(p.first), my(p.second))
+        }
+        canvas.drawPath(path, paint)
+        return bmp
     }
 
     private fun appendImage(out: SpannableStringBuilder, drawable: android.graphics.drawable.Drawable) {
@@ -136,12 +170,12 @@ object RichText {
                 .color(color)
                 .padding(1, 0, 1, 0)
                 .build()
-            val maxW = (tv.resources.displayMetrics.widthPixels * 0.62f).toInt().coerceAtLeast(1)
+            val viewport = tv.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val iw = drawable.intrinsicWidth.coerceAtLeast(1)
             val ih = drawable.intrinsicHeight.coerceAtLeast(1)
-            val scale = minOf(1f, maxW.toFloat() / iw)
-            val w = (iw * scale).toInt().coerceAtLeast(1)
-            val h = (ih * scale).toInt().coerceAtLeast(1)
+            val scale = io.github.xhr666.wristchat.ui.FormulaLayout.scale(iw, viewport)
+            val w = io.github.xhr666.wristchat.ui.FormulaLayout.placedWidth(iw, viewport)
+            val h = io.github.xhr666.wristchat.ui.FormulaLayout.placedHeight(ih, scale)
             drawable.setBounds(0, 0, w, h)
             images.put(key, drawable)
             drawable

@@ -577,6 +577,63 @@ class EngineeringRulesTest {
         assertTrue(plot.any { it.contains("addplot") })
     }
 
+    @Test fun `L9 环境结束符配对，公式和文字分成不同块`() {
+        val shown = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "滴定曲线\\begin{tikzpicture}\\begin{axis}\\addplot {x};\\end{axis}\\end{tikzpicture}\\end{table}")
+        val rs = io.github.xhr666.wristchat.data.LatexBodies.ranges(shown)
+        assertEquals(1, rs.size)
+        val after = shown.substring(rs[0].first.last + 1)
+        assertFalse(after.contains("end{tikzpicture}"))
+        assertFalse(shown.contains("end{table}"))
+        val laid = io.github.xhr666.wristchat.data.LatexBodies.layout("氢气的燃烧：\\[2H_{2}\\]几点说明：")
+        assertEquals(3, laid.blocks.size)
+        val head = laid.blocks[0] as io.github.xhr666.wristchat.data.LatexBodies.Block.Md
+        val math = laid.blocks[1] as io.github.xhr666.wristchat.data.LatexBodies.Block.Math
+        val tail = laid.blocks[2] as io.github.xhr666.wristchat.data.LatexBodies.Block.Md
+        assertTrue(head.text.contains("燃烧"))
+        assertFalse(head.text.contains("H_"))
+        assertTrue(math.body.contains("H_"))
+        assertFalse(math.body.contains("几点"))
+        assertTrue(tail.text.contains("几点"))
+        assertFalse(tail.text.contains("H_"))
+    }
+
+    @Test fun `L10 表格线、单位和设置命令不再留成源码`() {
+        val table = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "\\begin{tabular}{cc}\\toprule a & b\\\\\\midrule\\end{tabular}")
+        assertTrue(table.contains("\\begin{array}"))
+        assertTrue(table.contains("\\hline"))
+        assertFalse(table.contains("toprule"))
+        assertFalse(table.contains("tabular"))
+        val line = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "booktabs 的 \\toprule/\\midrule 比 \\hline 好看得多")
+        assertFalse(line.contains("\\"))
+        assertTrue(line.contains("booktabs"))
+        val si = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "\\sisetup{per-mode=symbol}\n电离度（\\SI{298}{K}）")
+        assertFalse(si.contains("sisetup"))
+        assertFalse(si.contains("\\SI"))
+        assertTrue(si.contains("298"))
+        assertTrue(si.contains("K"))
+        val uni = io.github.xhr666.wristchat.data.LatexBodies.attempts("K_{a} α")
+        assertTrue(uni.any { it.contains("\\alpha") && !it.contains("α") })
+    }
+
+    @Test fun `F1 长公式保持原宽，超过气泡才横向滑动`() {
+        assertEquals(1f, io.github.xhr666.wristchat.ui.FormulaLayout.scale(900, 200), 0.001f)
+        assertEquals(900, io.github.xhr666.wristchat.ui.FormulaLayout.placedWidth(900, 200))
+        assertTrue(io.github.xhr666.wristchat.ui.FormulaLayout.scrolls(900, 200))
+        assertFalse(io.github.xhr666.wristchat.ui.FormulaLayout.scrolls(80, 200))
+        assertTrue(io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(220) >= 400)
+    }
+
+    @Test fun `D1 标题换行后内容区仍给底部按钮留高度`() {
+        val wrapped = io.github.xhr666.wristchat.ui.DialogFit.contentMax(170f, 44f, 36f, 20f)
+        assertEquals(70f, wrapped, 0.01f)
+        assertTrue(wrapped + 44f + 36f + 20f <= 170.5f)
+        assertTrue(wrapped < io.github.xhr666.wristchat.ui.DialogFit.contentMax(170f, 22f, 36f, 20f))
+    }
+
     @Test fun `R2 靠近圆边的左右留白大于圆心`() {
         val atTop = RoundInsets.chordInset(233f, 233f, RoundInsets.topPad(233f))
         val atCenter = RoundInsets.chordInset(233f, 233f, 116.5f)

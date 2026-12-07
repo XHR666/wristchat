@@ -2,9 +2,31 @@ package io.github.xhr666.wristchat.data
 
 /** 从回复里抽出公式正文，并把 JLatexMath 容易整段失败的命令收成它能画的形式。 */
 object LatexBodies {
-    private val math = Regex(
-        """\\begin\{(?:tikzpicture|axis|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}[\s\S]*?\\end\{(?:tikzpicture|axis|equation\*?|align\*?|aligned|gather\*?|cases|matrix|pmatrix|bmatrix)\}|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)"""
+    private val envNames = listOf(
+        "tikzpicture", "axis",
+        "tabular*", "tabular", "table*", "table",
+        "equation*", "equation",
+        "align*", "align", "aligned",
+        "gather*", "gather", "cases", "array",
+        "matrix", "pmatrix", "bmatrix",
     )
+
+    /** 结束符必须和开始符同名。共享一个结束列表时，`\\end{axis}` 会把 `tikzpicture` 提前截断。 */
+    private val math = Regex(buildString {
+        envNames.forEachIndexed { i, name ->
+            if (i > 0) append('|')
+            val q = Regex.escape(name)
+            append("""\\begin\{""").append(q).append("""\}(?:\[[^\]]*\])?[\s\S]*?\\end\{""").append(q).append("""\}""")
+        }
+        append("""|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)""")
+    })
+
+    sealed class Block {
+        data class Md(val text: String) : Block()
+        data class Math(val body: String) : Block()
+    }
+
+    class Laid(val blocks: List<Block>, val pending: String)
 
     fun extract(src: String): List<String> = ranges(src).map { it.second }
 
@@ -44,9 +66,40 @@ object LatexBodies {
     fun forDisplay(src: String): String {
         var s = normalize(src)
         s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
-        return s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
-            .let { replaceCe(prose(it)) }
-            .trim()
+        s = s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
+        s = prose(s)
+        s = stripSetup(s)
+        s = replaceCe(s)
+        s = replaceSi(s)
+        s = tables(s)
+        return s.trim()
+    }
+
+    /** 公式单独成块，前后的文字不能留在同一块里。 */
+    fun layout(src: String): Laid {
+        val parts = StreamRender.split(forDisplay(src))
+        return Laid(blocksReady(parts.ready), parts.pending)
+    }
+
+    fun blocksReady(text: String): List<Block> {
+        if (text.isBlank()) return emptyList()
+        val found = ranges(text)
+        if (found.isEmpty()) return listOf(Block.Md(text.trim()))
+        val out = ArrayList<Block>()
+        var i = 0
+        for ((range, body) in found) {
+            if (range.first > i) {
+                val md = text.substring(i, range.first).trim('\n')
+                if (md.isNotBlank()) out += Block.Md(md)
+            }
+            if (body.isNotBlank()) out += Block.Math(body)
+            i = range.last + 1
+        }
+        if (i < text.length) {
+            val md = text.substring(i).trim('\n')
+            if (md.isNotBlank()) out += Block.Md(md)
+        }
+        return out
     }
 
     /** `\section{标题}` 这类结构命令不是公式。留在正文里会整段显示成源码。 */
@@ -136,6 +189,7 @@ object LatexBodies {
         val raw = body.trim()
         if (raw.isEmpty()) return emptyList()
         val ce = inlineCe(raw)
+        val uni = unicodeMath(ce)
         val noAmp = ce.replace("&", "")
         val soft = soften(noAmp)
         val flat = soft.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
@@ -143,7 +197,7 @@ object LatexBodies {
             .replace("\\begin{aligned}", "\\begin{array}{l}")
             .replace("\\end{aligned}", "\\end{array}")
         val plain = safe(raw)
-        return listOf(raw, ce, noAmp, soft, flat, array, plain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return listOf(raw, uni, ce, noAmp, soft, flat, array, plain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     /**
@@ -362,5 +416,174 @@ object LatexBodies {
         raw.startsWith("\\(") && raw.endsWith("\\)") && raw.length >= 4 -> raw.substring(2, raw.length - 2)
         raw.startsWith("$") && raw.endsWith("$") -> raw.substring(1, raw.length - 1)
         else -> raw
+    }
+
+    private fun stripSetup(src: String): String {
+        var s = liftBraced(src, "caption")
+        for (cmd in listOf("sisetup", "pgfplotsset", "usetikzlibrary", "tikzset", "pgfkeys", "label", "tag")) {
+            s = dropBraced(s, cmd)
+        }
+        s = s.replace(Regex("""\\begin\{table\*?\}(?:\[[^\]]*\])?"""), "")
+        s = s.replace(Regex("""\\end\{table\*?\}"""), "")
+        s = s.replace(Regex("""\\centering\b"""), "")
+        return s
+    }
+
+    private fun liftBraced(src: String, cmd: String): String = rewriteBraced(src, cmd) { "\n" + it + "\n" }
+
+    private fun dropBraced(src: String, cmd: String): String = rewriteBraced(src, cmd) { "" }
+
+    private fun rewriteBraced(src: String, cmd: String, body: (String) -> String): String {
+        val token = "\\$cmd"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i)) {
+                val after = i + token.length
+                if (after < src.length && src[after].isLetter()) {
+                    out.append(src[i])
+                    i++
+                    continue
+                }
+                var j = after
+                while (j < src.length && src[j].isWhitespace()) j++
+                if (j < src.length && src[j] == '{') {
+                    val brace = readBrace(src, j)
+                    if (brace != null) {
+                        out.append(body(brace.first))
+                        i = brace.second
+                        continue
+                    }
+                }
+                i = after
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun replaceSi(src: String): String {
+        var s = rewriteTwo(src, "SI") { a, b -> a.trim() + " " + siUnit(b) }
+        s = rewriteBraced(s, "si") { siUnit(it) }
+        return s
+    }
+
+    private fun rewriteTwo(src: String, cmd: String, body: (String, String) -> String): String {
+        val token = "\\$cmd"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i)) {
+                val after = i + token.length
+                if (after >= src.length || !src[after].isLetter()) {
+                    var j = after
+                    while (j < src.length && src[j].isWhitespace()) j++
+                    val first = if (j < src.length && src[j] == '{') readBrace(src, j) else null
+                    if (first != null) {
+                        var k = first.second
+                        while (k < src.length && src[k].isWhitespace()) k++
+                        val second = if (k < src.length && src[k] == '{') readBrace(src, k) else null
+                        if (second != null) {
+                            out.append(body(first.first, second.first))
+                            i = second.second
+                            continue
+                        }
+                    }
+                }
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private val siUnits = mapOf(
+        "per" to "/", "of" to "", "liter" to "L", "litre" to "L", "mol" to "mol", "mole" to "mol",
+        "kilo" to "k", "gram" to "g", "meter" to "m", "metre" to "m", "second" to "s",
+        "kelvin" to "K", "joule" to "J", "ampere" to "A", "volt" to "V", "watt" to "W",
+        "hertz" to "Hz", "pascal" to "Pa", "newton" to "N", "ohm" to "Ω", "celsius" to "°C",
+        "degree" to "°", "percent" to "%",
+    )
+
+    private fun siUnit(body: String): String {
+        val mapped = Regex("""\\([A-Za-z]+)""").replace(body) { siUnits[it.groupValues[1]] ?: it.groupValues[1] }
+        return mapped.replace(" ", "")
+    }
+
+    private fun tables(src: String): String {
+        val token = "\\begin{tabular}"
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith(token, i)) {
+                var j = i + token.length
+                if (j < src.length && src[j] == '*') j++
+                while (j < src.length && src[j].isWhitespace()) j++
+                if (j < src.length && src[j] == '{') {
+                    val spec = readBrace(src, j)
+                    if (spec != null) {
+                        out.append("\\begin{array}{").append(arraySpec(spec.first)).append("}")
+                        i = spec.second
+                        continue
+                    }
+                }
+                out.append("\\begin{array}{c}")
+                i = j
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        val ended = out.toString().replace("\\end{tabular*}", "\\end{array}").replace("\\end{tabular}", "\\end{array}")
+        return mapRules(ended)
+    }
+
+    private fun arraySpec(spec: String): String {
+        val cols = Regex("""[lcr]|S(?:\[[^\]]*\])?""").findAll(spec).joinToString("") {
+            if (it.value.startsWith("S")) "c" else it.value
+        }
+        return cols.ifEmpty { "c" }
+    }
+
+    /** 表格里的线换成公式库认识的 `\\hline`；句子里的线命令换成一条线，不再露源码。 */
+    private fun mapRules(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var depth = 0
+        while (i < src.length) {
+            if (src.startsWith("\\begin{array}", i)) {
+                depth++
+                out.append("\\begin{array}")
+                i += "\\begin{array}".length
+                continue
+            }
+            if (src.startsWith("\\end{array}", i)) {
+                if (depth > 0) depth--
+                out.append("\\end{array}")
+                i += "\\end{array}".length
+                continue
+            }
+            val rule = ruleEnd(src, i)
+            if (rule != null) {
+                out.append(if (depth > 0) "\\hline" else "─")
+                i = rule
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun ruleEnd(src: String, i: Int): Int? {
+        for (name in listOf("\\toprule", "\\midrule", "\\bottomrule", "\\hline")) {
+            if (!src.startsWith(name, i)) continue
+            val after = i + name.length
+            if (after < src.length && src[after].isLetter()) continue
+            return after
+        }
+        return null
     }
 }

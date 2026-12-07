@@ -570,7 +570,7 @@ fun WConfirm(title: String, message: String, okText: String = "确定", cancelTe
         onConfirm = onOk, dismissText = cancelText) {
         Text(if (remain > 0) "$message\n(确定在 ${remain}s 后可用)" else message,
             color = c.text, fontSize = 13.sp, lineHeight = 18.sp,
-            modifier = Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+            modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()))
     }
 }
 

@@ -80,7 +80,7 @@ fun WDialogHost(d: DialogController) {
                 dismissText = s.cancel.takeIf { it.isNotEmpty() }) {
                 Text((if (remain > 0) "确定 ${remain}s 后可用\n\n" else "") + s.message,
                     color = c.text, fontSize = 13.sp, lineHeight = 18.sp,
-                    modifier = Modifier.verticalScroll(rememberScrollState()))
+                    modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: rememberScrollState()))
             }
         }
         is WSpec.Choice -> CompactDialog(title = s.title, onDismiss = { d.close() }, dismissText = "取消") {
@@ -103,7 +103,7 @@ fun WDialogHost(d: DialogController) {
         }
         is WSpec.Items -> CompactDialog(title = s.title, onDismiss = { d.close() }, dismissText = "关闭") {
             val c = LocalWrist.current
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(LocalDialogScroll.current ?: rememberScrollState())) {
                 s.items.forEachIndexed { i, it ->
                     Text(it, color = c.text, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().clickable { d.close(); runCatching { s.onPick(i) }.onFailure { e -> io.github.xhr666.wristchat.data.AppLog.i("dlg", "err ${e.javaClass.simpleName}"); d.text("出错", e.message ?: "操作异常") } }.padding(vertical = 7.dp))
@@ -116,7 +116,7 @@ fun WDialogHost(d: DialogController) {
         }
         is WSpec.Text -> CompactDialog(title = s.title, onDismiss = { d.close() }, dismissText = "关闭") {
             Text(s.body, color = LocalWrist.current.text, fontSize = 12.sp, lineHeight = 17.sp,
-                modifier = Modifier.verticalScroll(rememberScrollState()).padding(top = 4.dp))
+                modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: rememberScrollState()).padding(top = 4.dp))
         }
     }
 }
