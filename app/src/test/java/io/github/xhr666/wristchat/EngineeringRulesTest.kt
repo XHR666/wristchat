@@ -514,6 +514,7 @@ class EngineeringRulesTest {
     @Test fun `P1 邻页在首帧之后才预创建，滑动中的页不能是空的`() {
         assertEquals(0, io.github.xhr666.wristchat.ui.PageWarm.neighborCount(false))
         assertEquals(1, io.github.xhr666.wristchat.ui.PageWarm.neighborCount(true))
+        assertTrue(io.github.xhr666.wristchat.ui.PageWarm.snapMs() in 100..220)
     }
 
     @Test fun `C1 弹窗表冠一格固定像素，连发只算一格`() {
@@ -521,6 +522,10 @@ class EngineeringRulesTest {
         assertEquals(12, first!!.first)
         assertNull(io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_040L, first.second))
         assertEquals(-12, io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_100L, first.second)!!.first)
+        val dialog = io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(8f, 2_000L, 0L)
+        assertEquals(6, dialog!!.first)
+        assertNull(io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(8f, 2_100L, dialog.second))
+        assertEquals(-6, io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(-4f, 2_200L, dialog.second)!!.first)
     }
 
     @Test fun `H2 表冠震动不用手势开始常量`() {
@@ -545,6 +550,36 @@ class EngineeringRulesTest {
         val mid = curve!!.points.minBy { kotlin.math.abs(it.first) }
         assertEquals(0f, mid.second, 0.05f)
         assertTrue(curve.points.first().second > 3f)
+        val smooth = io.github.xhr666.wristchat.data.PgfPlot.series(
+            "\\begin{axis}[xlabel={c/\\si{\\mol\\per\\liter}}]\\addplot[smooth, domain=-1:1] {x^2};\\end{axis}")
+        assertNotNull(smooth)
+        assertTrue(smooth!!.smooth)
+        assertTrue(smooth.xlabel.contains("mol"))
+        assertFalse(smooth.xlabel.contains("\\si"))
+        assertTrue(smooth.points.size > 32)
+    }
+
+    @Test fun `T1 代码块里的 tikz 能抽出来，矩形和表格、空格也能认`() {
+        val shown = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(
+            "```tikz\n\\begin{tikzpicture}\\draw (0,0) -- (1,0);\\end{tikzpicture}\n```")
+        assertFalse(shown.contains("```"))
+        assertTrue(io.github.xhr666.wristchat.data.LatexBodies.ranges(shown).any { it.second.contains("draw") })
+        val rect = io.github.xhr666.wristchat.data.TikzSketch.parse("\\draw (0,0) rectangle (2,1);")
+        assertNotNull(rect)
+        assertTrue(rect!!.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Poly>().single().pts.size >= 4)
+        val bare = io.github.xhr666.wristchat.data.LatexBodies.ranges("\\draw (0,0) -- (2,0) -- (2,1);")
+        assertTrue(bare.any { it.second.contains("draw") })
+        val table = io.github.xhr666.wristchat.data.MdTables.parse("| a | b |\n| --- | --- |\n| 1 | 2 |")
+        assertNotNull(table)
+        assertEquals(listOf("a", "b"), table!!.header)
+        assertEquals(listOf("1", "2"), table.rows[0])
+        val parts = io.github.xhr666.wristchat.data.MdTables.split("前文\n| a | b |\n| --- | --- |\n| 1 | 2 |\n后文")
+        assertEquals(3, parts.size)
+        assertTrue(io.github.xhr666.wristchat.data.LatexBodies.attempts("kJ mol").first().contains("\\ "))
+        assertFalse(io.github.xhr666.wristchat.data.LatexBodies.visibleSpaces("a+b").contains("\\ "))
+        val chain = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{H-C-C-C-C-C-C-H}")
+        assertNotNull(chain)
+        assertTrue(io.github.xhr666.wristchat.data.ChemFig.canvas(chain!!).first > 480)
     }
 
     @Test fun `K2 233dp 圆屏上四行密码键落在圆内`() {

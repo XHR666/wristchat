@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -86,6 +88,10 @@ fun HomePager(settings: SettingsStore) {
         HorizontalPager(
             state = pagerState,
             beyondViewportPageCount = PageWarm.neighborCount(neighborsReady),
+            flingBehavior = PagerDefaults.flingBehavior(
+                state = pagerState,
+                snapAnimationSpec = tween(PageWarm.snapMs()),
+            ),
             userScrollEnabled = !PagerLock.locked,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
@@ -101,8 +107,6 @@ fun HomePager(settings: SettingsStore) {
         // 先让当前页画出来，再预创建左右邻页。不在手指滑动的过程中才开始创建。
         LaunchedEffect(Unit) {
             withFrameNanos { }
-            withFrameNanos { }
-            kotlinx.coroutines.delay(400)
             neighborsReady = true
         }
         // 更新提醒只在空闲后检查,不挡冷启动滑动。通知里不带对话内容。

@@ -7,4 +7,7 @@ package io.github.xhr666.wristchat.ui
  */
 object PageWarm {
     fun neighborCount(firstFramesDone: Boolean): Int = if (firstFramesDone) 1 else 0
+
+    /** 翻页动画不要拖太长，手指松开后页面应很快停住。 */
+    fun snapMs(): Int = 180
 }

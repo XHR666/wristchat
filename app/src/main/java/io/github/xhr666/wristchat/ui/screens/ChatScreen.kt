@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import io.github.xhr666.wristchat.data.FormulaText
+import io.github.xhr666.wristchat.data.MdTables
 import io.github.xhr666.wristchat.data.MessageStamp
 import io.github.xhr666.wristchat.ui.ChatFont
 import io.github.xhr666.wristchat.data.LatexBodies
@@ -443,7 +444,7 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         return
     }
     if (!settings.latexEnabled) {
-        MdBlock(shown, color, markwon, settings, text)
+        MdPieces(shown, color, markwon, settings, text)
         return
     }
     val laid = LatexBodies.layout(shown)
@@ -454,7 +455,7 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
     Column(Modifier.fillMaxWidth()) {
         laid.blocks.forEach { block ->
             when (block) {
-                is LatexBodies.Block.Md -> MdBlock(block.text, color, markwon, settings, text)
+                is LatexBodies.Block.Md -> MdPieces(block.text, color, markwon, settings, text)
                 is LatexBodies.Block.Math -> MathBlock(block.body, color)
             }
         }
@@ -474,6 +475,63 @@ private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont
     "serif" -> android.graphics.Typeface.SERIF
     "mono" -> android.graphics.Typeface.MONOSPACE
     else -> android.graphics.Typeface.DEFAULT
+}
+
+@Composable
+private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+    val parts = MdTables.split(text)
+    if (parts.isEmpty()) {
+        MdBlock(text, color, markwon, settings, raw)
+        return
+    }
+    parts.forEach { seg ->
+        when (seg) {
+            is MdTables.Seg.Prose -> MdBlock(seg.text, color, markwon, settings, raw)
+            is MdTables.Seg.Grid -> TableBlock(seg.table, settings)
+        }
+    }
+}
+
+@Composable
+private fun TableBlock(table: MdTables.Table, settings: SettingsStore) {
+    val c = LocalWrist.current
+    val cols = table.header.size
+    val widths = (0 until cols).map { col ->
+        val texts = listOf(table.header.getOrElse(col) { "" }) + table.rows.map { it.getOrElse(col) { "" } }
+        (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 180).dp
+    }
+    Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+        TableRow(table.header, widths, c.text, c.border, settings.chatFont, header = true)
+        table.rows.forEach { row ->
+            TableRow(row, widths, c.text, c.border, settings.chatFont, header = false)
+        }
+    }
+}
+
+@Composable
+private fun TableRow(
+    cells: List<String>,
+    widths: List<androidx.compose.ui.unit.Dp>,
+    color: androidx.compose.ui.graphics.Color,
+    border: androidx.compose.ui.graphics.Color,
+    font: String,
+    header: Boolean,
+) {
+    Row {
+        cells.forEachIndexed { i, cell ->
+            Text(
+                cell,
+                color = color,
+                fontSize = 13.sp,
+                fontFamily = chatFamily(font),
+                fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier
+                    .width(widths.getOrElse(i) { 64.dp })
+                    .border(1.dp, border)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
+    }
 }
 
 @Composable

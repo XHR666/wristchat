@@ -20,6 +20,7 @@ object LatexBodies {
         }
         append("""|\\chemfig\s*(?:\[[^\]]*\])?\s*\{(?:[^{}]|\{[^{}]*\})*\}""")
         append("""|\\(?:boxed|fbox)\s*\{(?:[^{}]|\{[^{}]*\})*\}""")
+        append("""|\\(?:draw|fill|path|node)\b[^;]*;(?:\s*\\(?:draw|fill|path|node)\b[^;]*;)*""")
         append("""|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?<!\$)\$(?!\$)[^\$\n]+?\$(?!\$)""")
     })
 
@@ -68,7 +69,7 @@ object LatexBodies {
     fun forDisplay(src: String): String {
         val (held, verbs) = holdVerb(normalize(src))
         var s = held
-        s = s.replace(Regex("```(?:latex|tex)?\\n?"), "").replace("```", "")
+        s = s.replace(Regex("```[a-zA-Z0-9]*\\n?"), "").replace("```", "")
         s = s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
         s = prose(s)
         s = slides(s)
@@ -260,9 +261,38 @@ object LatexBodies {
             line.startsWith("\\author") || line.startsWith("\\date")
     }
 
+    /** 公式模式会丢掉普通空格。这里改成强制空格，成功和失败时都看得到。 */
+    fun visibleSpaces(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < src.length) {
+            if (src[i] == '\\') {
+                out.append('\\')
+                i++
+                if (i < src.length) {
+                    out.append(src[i])
+                    i++
+                }
+                continue
+            }
+            if (src[i] == ' ' || src[i] == '\t') {
+                var n = 0
+                while (i < src.length && (src[i] == ' ' || src[i] == '\t')) {
+                    n++
+                    i++
+                }
+                repeat(n.coerceAtMost(4)) { out.append("\\ ") }
+                continue
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString()
+    }
+
     /** 绘制时按这个顺序试。对齐符 `&` 和 aligned 环境是 JLatexMath 整段失败的常见原因。 */
     fun attempts(body: String): List<String> {
-        val raw = braceFrac(body.trim())
+        val raw = visibleSpaces(braceFrac(body.trim()))
         if (raw.isEmpty()) return emptyList()
         val ce = inlineCe(raw)
         val uni = unicodeMath(ce)

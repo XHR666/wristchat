@@ -65,10 +65,11 @@ object ChemFig {
     fun canvas(fig: Fig): Pair<Int, Int> {
         val xs = fig.atoms.map { it.x }
         val ys = fig.atoms.map { it.y }
-        val spanX = (xs.max() - xs.min()).coerceAtLeast(0.35f)
-        val spanY = (ys.max() - ys.min()).coerceAtLeast(0.35f)
-        val w = (spanX * 56f + 72f).toInt().coerceIn(96, 480)
-        val h = (spanY * 56f + 64f).toInt().coerceIn(72, 280)
+        val spanX = (xs.max() - xs.min()).coerceAtLeast(0f)
+        val spanY = (ys.max() - ys.min()).coerceAtLeast(0f)
+        val scale = 70f
+        val w = (spanX * scale + 100f).toInt().coerceAtLeast(88)
+        val h = (spanY * scale + 88f).toInt().coerceAtLeast(64)
         return w to h
     }
 

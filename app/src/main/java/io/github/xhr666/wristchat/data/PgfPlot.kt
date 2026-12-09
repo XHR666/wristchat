@@ -6,30 +6,57 @@ package io.github.xhr666.wristchat.data
  * `\addplot[domain=-2:2] {x^2};`
  */
 object PgfPlot {
-    class Series(val points: List<Pair<Float, Float>>)
+    class Series(
+        val points: List<Pair<Float, Float>>,
+        val smooth: Boolean = false,
+        val xlabel: String = "",
+        val ylabel: String = "",
+    )
 
     fun series(src: String): Series? {
-        coordinates(src)?.let { return it }
-        return expression(src)
+        val text = stripUnits(src)
+        val xlabel = axisLabel(text, "xlabel")
+        val ylabel = axisLabel(text, "ylabel")
+        val smooth = Regex("""\\addplot\+?\s*\[[^\]]*smooth""").containsMatchIn(text)
+        val pts = coordinates(text) ?: expression(text) ?: return null
+        return Series(pts, smooth, xlabel, ylabel)
     }
 
-    private fun coordinates(src: String): Series? {
+    private fun axisLabel(src: String, name: String): String {
+        val m = Regex("""$name\s*=\s*\{([^{}]*)\}""").find(src) ?: return ""
+        return m.groupValues[1].replace(Regex("""\\[a-zA-Z]+"""), "").trim()
+    }
+
+    private fun stripUnits(src: String): String {
+        var s = src
+        val units = mapOf(
+            "per" to "/", "mol" to "mol", "mole" to "mol", "liter" to "L", "litre" to "L",
+            "gram" to "g", "meter" to "m", "metre" to "m", "second" to "s", "kelvin" to "K",
+            "joule" to "J", "kilo" to "k", "celsius" to "°C",
+        )
+        fun expand(body: String) = Regex("""\\([A-Za-z]+)""").replace(body) { units[it.groupValues[1]] ?: "" }
+        s = Regex("""\\(?:SI|qty)\{([^{}]*)\}\{([^{}]*)\}""").replace(s) { it.groupValues[1] + " " + expand(it.groupValues[2]) }
+        s = Regex("""\\(?:si|unit|pu)\{([^{}]*)\}""").replace(s) { expand(it.groupValues[1]) }
+        return s
+    }
+
+    private fun coordinates(src: String): List<Pair<Float, Float>>? {
         val block = Regex("""coordinates\s*\{([^}]*)\}""").find(src) ?: return null
         val pts = Regex("""\(\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)""")
             .findAll(block.groupValues[1])
             .map { it.groupValues[1].toFloat() to it.groupValues[2].toFloat() }
             .toList()
-        return if (pts.size >= 2) Series(pts) else null
+        return if (pts.size >= 2) pts else null
     }
 
-    private fun expression(src: String): Series? {
-        val expr = Regex("""\\addplot(?:\[[^\]]*\])?\s*\{([^{}]+)\}""").find(src) ?: return null
+    private fun expression(src: String): List<Pair<Float, Float>>? {
+        val expr = Regex("""\\addplot\+?(?:\[[^\]]*\])?\s*\{([^{}]+)\}""").find(src) ?: return null
         val domain = Regex("""domain\s*=\s*([+-]?\d+(?:\.\d+)?)\s*:\s*([+-]?\d+(?:\.\d+)?)""").find(src)
         val a = domain?.groupValues?.get(1)?.toFloat() ?: -5f
         val b = domain?.groupValues?.get(2)?.toFloat() ?: 5f
         if (!(a < b)) return null
         val fn = Eval.compile(expr.groupValues[1].trim()) ?: return null
-        val n = 32
+        val n = if (Regex("""smooth""").containsMatchIn(src)) 48 else 32
         val pts = ArrayList<Pair<Float, Float>>(n)
         for (i in 0 until n) {
             val x = a + (b - a) * i / (n - 1)
@@ -37,7 +64,7 @@ object PgfPlot {
             if (!y.isFinite()) return null
             pts.add(x to y)
         }
-        return Series(pts)
+        return pts
     }
 
     private object Eval {

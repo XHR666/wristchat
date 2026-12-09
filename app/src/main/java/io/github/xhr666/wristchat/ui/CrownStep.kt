@@ -14,4 +14,8 @@ object CrownStep {
         val sign = if (axis > 0f) 1 else -1
         return sign * stepPx to nowMs
     }
+
+    /** 选项很少的弹窗。一格比列表更短、更疏，避免一下滑到头。 */
+    fun dialogPixels(axis: Float, nowMs: Long, lastMs: Long): Pair<Int, Long>? =
+        pixels(axis, nowMs, lastMs, intervalMs = 180L, stepPx = 6)
 }

@@ -45,11 +45,8 @@ object RichText {
         return try {
             io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { return chemBitmap(it, color) }
             LatexBodies.boxText(body)?.let { return textBox(it, color) }
+            io.github.xhr666.wristchat.data.PgfPlot.series(body)?.let { return plotBitmap(ctx.resources, it, color) }
             io.github.xhr666.wristchat.data.TikzSketch.parse(body)?.let { return sketchBitmap(it, color) }
-            if (FormulaText.unsupported(body)) {
-                val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body) ?: return null
-                return plotBitmap(ctx.resources, plot.points, color)
-            }
             val tv = TextView(ctx)
             tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx))
             val drawable = formula(tv, body, color)
@@ -65,7 +62,7 @@ object RichText {
     private fun appendFormula(tv: TextView, out: SpannableStringBuilder, body: String, color: Int) {
         if (FormulaText.unsupported(body)) {
             val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
-            if (plot != null && appendPlot(tv, out, plot.points, color)) return
+            if (plot != null && appendPlot(tv, out, plot, color)) return
             if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
             out.append(FormulaText.fallback(body))
             return
@@ -79,9 +76,9 @@ object RichText {
         appendImage(out, drawable)
     }
 
-    private fun appendPlot(tv: TextView, out: SpannableStringBuilder, points: List<Pair<Float, Float>>, color: Int): Boolean {
+    private fun appendPlot(tv: TextView, out: SpannableStringBuilder, series: io.github.xhr666.wristchat.data.PgfPlot.Series, color: Int): Boolean {
         return try {
-            val bmp = plotBitmap(tv.resources, points, color) ?: return false
+            val bmp = plotBitmap(tv.resources, series, color) ?: return false
             val drawable = android.graphics.drawable.BitmapDrawable(tv.resources, bmp)
             drawable.setBounds(0, 0, bmp.width, bmp.height)
             appendImage(out, drawable)
@@ -91,38 +88,62 @@ object RichText {
         }
     }
 
-    private fun plotBitmap(res: android.content.res.Resources, points: List<Pair<Float, Float>>, color: Int): android.graphics.Bitmap? {
+    private fun plotBitmap(res: android.content.res.Resources, series: io.github.xhr666.wristchat.data.PgfPlot.Series, color: Int): android.graphics.Bitmap? {
+        val points = series.points
         if (points.size < 2) return null
         val viewport = res.displayMetrics.widthPixels
         val w = io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(viewport)
-        val h = (w * 0.62f).toInt().coerceAtLeast(1)
+        val h = (w * 0.72f).toInt().coerceAtLeast(1)
         val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bmp)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         paint.color = color
         paint.strokeWidth = 3f
         paint.style = android.graphics.Paint.Style.STROKE
-        val pad = 16f
+        val padL = if (series.ylabel.isEmpty()) 28f else 36f
+        val padB = if (series.xlabel.isEmpty()) 28f else 40f
+        val padT = 16f
+        val padR = 16f
         val xs = points.map { it.first }
         val ys = points.map { it.second }
         val minX = xs.min(); val maxX = xs.max()
         val minY = ys.min(); val maxY = ys.max()
         val dx = (maxX - minX).let { if (it < 1e-4f) 1f else it }
         val dy = (maxY - minY).let { if (it < 1e-4f) 1f else it }
-        fun mx(x: Float) = pad + (x - minX) / dx * (w - 2 * pad)
-        fun my(y: Float) = h - pad - (y - minY) / dy * (h - 2 * pad)
+        fun mx(x: Float) = padL + (x - minX) / dx * (w - padL - padR)
+        fun my(y: Float) = h - padB - (y - minY) / dy * (h - padT - padB)
         val axis = android.graphics.Paint(paint)
-        axis.strokeWidth = 1.5f
-        axis.color = (color and 0x00FFFFFF) or 0x66000000
-        val zeroY = my(0f).coerceIn(pad, h - pad)
-        val zeroX = mx(0f).coerceIn(pad, w - pad)
-        canvas.drawLine(pad, zeroY, w - pad, zeroY, axis)
-        canvas.drawLine(zeroX, pad, zeroX, h - pad, axis)
+        axis.strokeWidth = 2f
+        canvas.drawRect(padL, padT, w - padR, h - padB, axis)
+        if (minY <= 0f && maxY >= 0f) canvas.drawLine(padL, my(0f), w - padR, my(0f), axis)
+        if (minX <= 0f && maxX >= 0f) canvas.drawLine(mx(0f), padT, mx(0f), h - padB, axis)
         val path = android.graphics.Path()
-        points.forEachIndexed { i, p ->
-            if (i == 0) path.moveTo(mx(p.first), my(p.second)) else path.lineTo(mx(p.first), my(p.second))
+        if (series.smooth && points.size >= 3) {
+            path.moveTo(mx(points[0].first), my(points[0].second))
+            for (i in 1 until points.size - 1) {
+                val x1 = mx(points[i].first)
+                val y1 = my(points[i].second)
+                val x2 = mx(points[i + 1].first)
+                val y2 = my(points[i + 1].second)
+                path.quadTo(x1, y1, (x1 + x2) / 2f, (y1 + y2) / 2f)
+            }
+            val last = points.last()
+            path.lineTo(mx(last.first), my(last.second))
+        } else {
+            points.forEachIndexed { i, p ->
+                if (i == 0) path.moveTo(mx(p.first), my(p.second)) else path.lineTo(mx(p.first), my(p.second))
+            }
         }
         canvas.drawPath(path, paint)
+        val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        label.color = color
+        label.textSize = 16f
+        label.textAlign = android.graphics.Paint.Align.CENTER
+        if (series.xlabel.isNotEmpty()) canvas.drawText(series.xlabel, w / 2f, h - 6f, label)
+        if (series.ylabel.isNotEmpty()) {
+            label.textAlign = android.graphics.Paint.Align.LEFT
+            canvas.drawText(series.ylabel, 4f, padT + 14f, label)
+        }
         return bmp
     }
 

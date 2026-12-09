@@ -76,7 +76,7 @@ fun CompactDialog(
                         val v = if (kotlin.math.abs(axis) > 0.001f) axis
                         else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
                         val now = android.os.SystemClock.uptimeMillis()
-                        val step = CrownStep.pixels(v, now, lastStepAt)
+                        val step = CrownStep.dialogPixels(v, now, lastStepAt)
                         if (step != null) {
                             lastStepAt = step.second
                             val px = -step.first.toFloat()
