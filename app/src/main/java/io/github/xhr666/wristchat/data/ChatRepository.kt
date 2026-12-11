@@ -343,33 +343,54 @@ class ChatRepository(
     suspend fun continuePartial(
         history: List<ChatMessage>,
         partial: String,
+        priorReason: String = "",
         onStatus: ((String) -> Unit)? = null,
-        onPartial: (String) -> Unit,
+        onPartial: (String, String) -> Unit,
     ): ChatResult {
         val provider = Providers.resolve(settings)
         val apiKey = settings.apiKey
         if (apiKey.isBlank()) return ChatResult.Error("请先在设置中填写 API Key")
         val base = provider.defaultBaseUrl.trimEnd('/')
+        // 官方：前缀续写走 beta，最后一条 assistant 带 prefix=true。
+        // 思考模式要把已有的 reasoning_content 放在同一条消息里，返回的是新增的一段。
         val url = if (settings.providerId == SettingsStore.PROVIDER_DEEPSEEK) "$base/beta/chat/completions"
         else base + provider.defaultPath
         val safe = ApiTranscript.prepare(ContextLimit.tail(history, settings.contextMessages))
         val messages = JSONArray()
         safe.forEach { m -> messages.put(JSONObject().put("role", m.role).put("content", m.content)) }
-        messages.put(JSONObject().put("role", "assistant").put("content", partial).put("prefix", true))
+        val prefix = JSONObject().put("role", "assistant").put("content", partial).put("prefix", true)
+        if (priorReason.isNotBlank()) prefix.put("reasoning_content", priorReason)
+        messages.put(prefix)
+        val model = settings.model.ifBlank { provider.models.firstOrNull() ?: "deepseek-flash" }
         val body = JSONObject()
-            .put("model", if (settings.providerId == SettingsStore.PROVIDER_DEEPSEEK) "deepseek-flash" else settings.model)
+            .put("model", model)
             .put("messages", messages)
             .put("stream", true)
+        if (settings.maxTokens > 0) body.put("max_tokens", settings.maxTokens)
+        if (settings.thinkingEnabled) {
+            body.put("thinking", JSONObject().put("type", "enabled"))
+            body.put("reasoning_effort", settings.reasoningEffort)
+        } else {
+            body.put("thinking", JSONObject().put("type", "disabled"))
+        }
         val acc = StringBuilder()
+        val reason = StringBuilder()
         val (code, err) = streamWithRetry(url, body.toString(), apiKey, settings.netTimeoutSec * 1000, settings.userAgent, onStatus) { line ->
             val ev = SseEvents.parseLine(line) ?: return@streamWithRetry
+            if (ev.done) return@streamWithRetry
+            var changed = false
             if (ev.content.isNotEmpty()) {
                 acc.append(ev.content)
-                onPartial(acc.toString())
+                changed = true
             }
+            if (ev.reasoning.isNotEmpty()) {
+                reason.append(ev.reasoning)
+                changed = true
+            }
+            if (changed) onPartial(acc.toString(), reason.toString())
         }
         if (code !in 200..299) return ChatResult.Error(if (err.isBlank()) "继续生成失败" else parseError(code, err), code)
-        return ChatResult.Success(content = acc.toString(), reasoning = "", usage = TokenUsage(), cost = 0.0, model = settings.model)
+        return ChatResult.Success(content = acc.toString(), reasoning = reason.toString(), usage = TokenUsage(), cost = 0.0, model = model)
     }
 
     /** 只记模型、声明了哪些工具、状态码。不记正文、链接和密钥。 */

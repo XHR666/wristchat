@@ -116,6 +116,8 @@ object LatexBodies {
         s = s.replace(Regex("""\\schemestart\b"""), "\n")
         s = s.replace(Regex("""\\schemestop\b"""), "\n")
         s = s.replace(Regex("""\\\+"""), "\n+\n")
+        s = s.replace(Regex("""\\begin\{(?:center|figure|flushleft|flushright)\}(?:\[[^\]]*\])?"""), "")
+        s = s.replace(Regex("""\\end\{(?:center|figure|flushleft|flushright)\}"""), "")
         s = dropBracedCommand(s, "arrow")
         return s
     }

@@ -307,7 +307,7 @@ object RichText {
                         text.style = android.graphics.Paint.Style.FILL
                         text.textSize = 28f
                         text.textAlign = android.graphics.Paint.Align.CENTER
-                        canvas.drawText(op.text, mapX(op.at.first), mapY(op.at.second), text)
+                        canvas.drawText(op.text, mapX(op.at.first), mapY(op.at.second) - 16f, text)
                     }
                 }
             }

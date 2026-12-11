@@ -445,6 +445,7 @@ fun NativeInput(
     modifier: Modifier = Modifier,
     maxHeight: Dp = 150.dp,
     requestFocusOnStart: Boolean = false,
+    digitLimit: Int = 0,
 ) {
     val c = LocalWrist.current
     val ctx = LocalContext.current
@@ -465,7 +466,9 @@ fun NativeInput(
                     layoutParams = android.view.ViewGroup.LayoutParams(
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
-                    inputType = if (password) {
+                    inputType = if (digitLimit > 0) {
+                        android.text.InputType.TYPE_CLASS_NUMBER
+                    } else if (password) {
                         android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
                     } else if (multiline) {
                         android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -476,8 +479,11 @@ fun NativeInput(
                         android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
                         android.view.inputmethod.EditorInfo.IME_ACTION_NONE
                     setSingleLine(!multiline)
-                    setText(initial)
+                    setText(if (digitLimit > 0) io.github.xhr666.wristchat.ui.common.PinInput.clamp(initial, digitLimit) else initial)
                     setSelection(text.length)
+                    if (digitLimit > 0) {
+                        filters = arrayOf(android.text.InputFilter.LengthFilter(digitLimit))
+                    }
                     textSize = 15f
                     setTextColor(c.text.toArgb())
                     setHintTextColor(c.hint.toArgb())
@@ -486,7 +492,18 @@ fun NativeInput(
                     addTextChangedListener(object : android.text.TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                         override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
-                        override fun afterTextChanged(s: android.text.Editable?) { onValueChange(s?.toString().orEmpty()) }
+                        override fun afterTextChanged(s: android.text.Editable?) {
+                            val raw = s?.toString().orEmpty()
+                            if (digitLimit > 0) {
+                                val clamped = io.github.xhr666.wristchat.ui.common.PinInput.clamp(raw, digitLimit)
+                                if (clamped != raw) {
+                                    setText(clamped)
+                                    setSelection(clamped.length)
+                                    return
+                                }
+                            }
+                            onValueChange(raw)
+                        }
                     })
                     edit = this
                     if (requestFocusOnStart) requestFocus()

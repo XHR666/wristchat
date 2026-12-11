@@ -780,7 +780,7 @@ private fun LazyListScope.securityRows(s: SettingsStore, d: DialogController) {
     item { WToggle("后台时遮住内容", s.blankInBackground) { s.blankInBackground = it } }
     item { WCard("说明", "打开后，离开应用时最近任务里看不到对话。回到应用后内容还在。") }
     item { WToggle("启动密码", s.passwordEnabled) { on ->
-        if (on) d.input("设置密码(4 位数字)", "", pw = true, ok = "开启") { pin ->
+        if (on) d.input("设置密码(4 位数字)", "", pw = true, ok = "开启", digits = 4) { pin ->
             if (pin.length == 4 && pin.all { it.isDigit() }) {
                 val salt = randomSalt(); s.passwordSalt = salt
                 s.passwordHash = hashPin(pin, salt); s.passwordEnabled = true

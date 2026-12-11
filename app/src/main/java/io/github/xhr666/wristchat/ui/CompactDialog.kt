@@ -59,47 +59,52 @@ fun CompactDialog(
     val maxH = minOf(sh - 20f, 170f, maxHByCircle).dp
     // 改用系统 Dialog 窗口承载:自绘全屏覆盖层在部分手表上不显示/被页面布局影响;
     // 系统窗口天然置顶、自带遮罩(点击外部关闭),不再需要自绘 mask。
-    val dialogView = androidx.compose.ui.platform.LocalView.current
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        DisposableEffect(Unit) {
+        val composeView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(composeView) {
+            val window = (composeView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val previous = window?.callback
             var lastStepAt = 0L
-            val listener = android.view.View.OnGenericMotionListener { _, ev ->
-                val mapped = CnWearOverlay.rotaryEvent(ev)
-                try {
-                    if (mapped.action == android.view.MotionEvent.ACTION_SCROLL) {
-                        val axis = mapped.getAxisValue(android.view.MotionEvent.AXIS_SCROLL)
-                        val v = if (kotlin.math.abs(axis) > 0.001f) axis
-                        else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
-                        val now = android.os.SystemClock.uptimeMillis()
-                        val step = CrownStep.dialogPixels(v, now, lastStepAt)
-                        if (step != null) {
-                            lastStepAt = step.second
-                            val px = -step.first.toFloat()
-                            scope.launch { scroll.scrollBy(px) }
+            if (window != null && previous != null) {
+                window.callback = object : android.view.Window.Callback by previous {
+                    override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+                        val mapped = CnWearOverlay.rotaryEvent(event)
+                        try {
+                            if (mapped.action == android.view.MotionEvent.ACTION_SCROLL) {
+                                val axis = mapped.getAxisValue(android.view.MotionEvent.AXIS_SCROLL)
+                                val v = if (kotlin.math.abs(axis) > 0.001f) axis
+                                else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+                                if (kotlin.math.abs(v) > 0.001f) {
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    val step = CrownStep.dialogScrollPx(v, now, lastStepAt)
+                                    if (step != null) {
+                                        lastStepAt = step.second
+                                        val px = step.first.toFloat()
+                                        scope.launch { scroll.scrollBy(px) }
+                                    }
+                                    return true
+                                }
+                            }
+                            return previous.dispatchGenericMotionEvent(event)
+                        } finally {
+                            CnWearOverlay.recycleRotaryEvent(event, mapped)
                         }
-                        if (kotlin.math.abs(v) > 0.001f) return@OnGenericMotionListener true
                     }
-                    false
-                } finally {
-                    CnWearOverlay.recycleRotaryEvent(ev, mapped)
                 }
+                window.setWindowAnimations(0)
+                window.setLayout(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                )
             }
-            dialogView.setOnGenericMotionListener(listener)
-            onDispose { dialogView.setOnGenericMotionListener(null) }
-        }
-        SideEffect {
-            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-                ?: return@SideEffect
-            window.setWindowAnimations(0)
-            window.setLayout(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            )
+            onDispose {
+                if (window != null && previous != null && window.callback !== previous) window.callback = previous
+            }
         }
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             val hasActions = confirmText != null || dismissText != null

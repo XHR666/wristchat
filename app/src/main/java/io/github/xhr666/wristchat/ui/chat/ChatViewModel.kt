@@ -16,6 +16,7 @@ import io.github.xhr666.wristchat.data.SessionStore
 import io.github.xhr666.wristchat.data.SettingsStore
 import io.github.xhr666.wristchat.data.SkillStore
 import io.github.xhr666.wristchat.data.TokenUsage
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -84,6 +85,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val thinkStartMs: LiveData<Long> = _thinkStart
     private var thinkStart = 0L
 
+    /** 已经看过的会话文件时间。磁盘比这新，说明界面漏掉了一次保存。 */
+    private var seenStamp = 0L
+
+    private fun persist(s: Session) {
+        sessionStore.save(s)
+        seenStamp = sessionStore.diskStamp(s.id)
+    }
+
+    /** 网络波动后界面还停在旧列表时，把磁盘上更新的会话补回来。生成中不用磁盘覆盖内存。 */
+    fun catchUpFromDisk() {
+        if (_sending.value == true) return
+        val cur = _session.value ?: return
+        val stamp = sessionStore.diskStamp(cur.id)
+        if (stamp <= seenStamp) return
+        val fresh = sessionStore.load(cur.id) ?: return
+        seenStamp = stamp
+        val last = cur.messages.lastOrNull()
+        val next = fresh.messages.lastOrNull()
+        val same = fresh.messages.size == cur.messages.size &&
+            last?.content == next?.content && last?.reasoning == next?.reasoning && last?.incomplete == next?.incomplete
+        if (same) return
+        _session.value = fresh
+        _title.value = fresh.title
+        bump()
+    }
+
     private val _sessions = MutableLiveData<List<SessionStore.SessionBrief>>(emptyList())
     val sessions: LiveData<List<SessionStore.SessionBrief>> = _sessions
 
@@ -95,6 +122,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 else sessionStore.latest() ?: sessionStore.create()
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 _session.value = s
+                seenStamp = sessionStore.diskStamp(s.id)
                 _title.value = s.title
                 refreshDetails()
             }
@@ -110,6 +138,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun loadOrCreateSession() {
         val s = sessionStore.latest() ?: sessionStore.create()
         _session.value = s
+        seenStamp = sessionStore.diskStamp(s.id)
         _title.value = s.title
         refreshDetails()
     }
@@ -130,6 +159,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = sessionStore.load(id) ?: return
         _session.value = s
+        seenStamp = sessionStore.diskStamp(s.id)
         _title.value = s.title
         refreshDetails()
     }
@@ -208,6 +238,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (cur != null && cur.messages.isEmpty() && cur.title == "新会话") return
         val s = sessionStore.create()
         _session.value = s
+        seenStamp = sessionStore.diskStamp(s.id)
         _title.value = s.title
         clearDraft()
         refreshSessions()
@@ -221,7 +252,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             s.totalCompletionTokens = 0; s.totalCost = 0.0; s.totalRequests = 0
             s.compressedCount = 0
             io.github.xhr666.wristchat.data.Attachments.deleteForSession(getApplication(), s.id)
-            sessionStore.save(s)
+            persist(s)
             _session.value = s
             refreshSessions()
             refreshDetails()
@@ -303,7 +334,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushLocal(text: String) {
         val s = _session.value ?: return
         s.messages.add(ChatMessage(role = "assistant", content = text))
-        sessionStore.save(s)
+        persist(s)
         _session.value = s
     }
 
@@ -321,7 +352,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         s.messages.add(userMsg)
         val aiTs = ts + 1
         s.messages.add(ChatMessage(role = "assistant", content = "", ts = aiTs))
-        sessionStore.save(s)
+        _session.value = s
+        persist(s)
         bump()
         clearDraft()   // 纯图片消息也要清掉草稿文件,否则下次启动会把旧文本恢复出来
         refreshSessions()   // 立刻让左侧列表包含这个会话
@@ -340,15 +372,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val history = s.messages.filter { it !== userMsg && it.ts != aiTs }
             val keep = launch(kotlinx.coroutines.Dispatchers.IO) {
                 while (isActive) {
-                    kotlinx.coroutines.delay(2000)
+                    kotlinx.coroutines.delay(400)
                     val c = _liveContent.value.orEmpty()
                     val r = _liveReason.value.orEmpty()
                     val note = _liveTool.value.orEmpty()
                     if (c.isEmpty() && r.isEmpty() && note.isEmpty()) continue
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        replaceAssistant(s, aiTs, c, r, null, 0.0, toolNote = note, incomplete = true)
+                        val elapsed = if (thinkStart == 0L) 0L else System.currentTimeMillis() - thinkStart
+                        replaceAssistant(s, aiTs, c, r, null, 0.0, reasoningMs = elapsed, toolNote = note, incomplete = true)
                     }
-                    sessionStore.save(s)
+                    persist(s)
                 }
             }
             val result = repo.chat(history, trimmed, imageFiles = imageFiles,
@@ -365,7 +398,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 } else null,
             )
-            keep.cancel()
+            keep.cancelAndJoin()
             when (result) {
                 is ChatResult.Success -> {
                     val elapsed = if (thinkStart == 0L) 0L else System.currentTimeMillis() - thinkStart
@@ -373,7 +406,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         reasoningMs = elapsed, serverTools = result.serverToolCalls, citations = result.citations,
                         toolNote = result.toolNote, incomplete = false)
                     sessionStore.reconcile(s)
-                    sessionStore.save(s)
+                    persist(s)
                     bump()
                     _status.value = null
                     if (result.memoryOps.isNotEmpty()) {
@@ -392,7 +425,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val text = if (prior.isBlank()) "⚠️ ${result.message}" else prior + "\n⚠️ ${result.message}"
                     replaceAssistant(s, aiTs, text, if (i >= 0) s.messages[i].reasoning else "", null, 0.0,
                         incomplete = prior.isNotBlank())
-                    sessionStore.save(s)
+                    persist(s)
                     bump()
                 }
             }
@@ -416,35 +449,52 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (last.role != "assistant" || !last.incomplete) return
         val partial = last.content.substringBefore("\n⚠️")
         val history = s.messages.dropLast(1)
+        val priorReason = last.reasoning
+        val priorMs = last.reasoningMs
+        thinkStart = System.currentTimeMillis()
+        _thinkStart.value = thinkStart
         _sending.value = true
         _streamingTs.value = last.ts
+        _liveContent.value = partial
+        _liveReason.value = priorReason
+        val started = thinkStart
         viewModelScope.launch {
-            val updates = Channel<String>(Channel.CONFLATED)
+            val updates = Channel<Pair<String, String>>(Channel.CONFLATED)
             val paint = launch(kotlinx.coroutines.Dispatchers.Main) {
-                for (extra in updates) {
-                    replaceAssistant(s, last.ts, partial + extra, last.reasoning, null, 0.0, incomplete = true)
+                for ((extra, reason) in updates) {
+                    val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
+                    val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, reason)
+                    replaceAssistant(s, last.ts, partial + extra, merged, null, 0.0, reasoningMs = elapsed, incomplete = true)
                 }
             }
-            val result = repo.continuePartial(history, partial, onStatus = { _status.value = it }) { extra ->
-                if (settings.streamOutput) updates.trySend(extra)
+            val result = repo.continuePartial(history, partial, priorReason, onStatus = { _status.value = it }) { extra, reason ->
+                if (settings.streamOutput) updates.trySend(extra to reason)
             }
             updates.close()
             paint.join()
             when (result) {
                 is ChatResult.Success -> {
                     val text = if (result.content.isBlank()) partial else partial + result.content
-                    replaceAssistant(s, last.ts, text, last.reasoning, result.usage, result.cost, incomplete = false)
-                    sessionStore.save(s)
+                    val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
+                    val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, result.reasoning)
+                    replaceAssistant(s, last.ts, text, merged, result.usage, result.cost,
+                        reasoningMs = elapsed, incomplete = false)
+                    persist(s)
                     _status.value = null
                 }
                 is ChatResult.Error -> {
                     _status.value = result.message
-                    replaceAssistant(s, last.ts, partial, last.reasoning, null, 0.0, incomplete = true)
-                    sessionStore.save(s)
+                    replaceAssistant(s, last.ts, partial, priorReason, null, 0.0, reasoningMs = priorMs, incomplete = true)
+                    persist(s)
                 }
             }
             _sending.value = false
             _streamingTs.value = 0L
+            _liveContent.value = ""
+            _liveReason.value = ""
+            _liveTool.value = ""
+            _thinkStart.value = 0L
+            thinkStart = 0L
         }
     }
 
@@ -470,6 +520,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ts = ts, usage = usage, cost = cost,
         )
         if (i >= 0) s.messages[i] = msg else s.messages.add(msg)
+        _session.value = s
         bump()
     }
 
@@ -527,7 +578,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         s.messages.add(ChatMessage(role = "system", content = "对话摘要(自动压缩):\n$summary", ts = System.currentTimeMillis()))
         s.messages.addAll(kept)
         s.compressedCount += toCompress.size
-        sessionStore.save(s)
+        persist(s)
         _status.value = "📌 已自动压缩 ${toCompress.size} 条消息"
     }
 

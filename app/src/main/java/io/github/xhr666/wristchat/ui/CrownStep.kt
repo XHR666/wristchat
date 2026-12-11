@@ -15,7 +15,13 @@ object CrownStep {
         return sign * stepPx to nowMs
     }
 
-    /** 选项很少的弹窗。一格比列表更短、更疏，避免一下滑到头。 */
+    /** 选项很少的弹窗。一格 6 像素，180 毫秒内的连发不算。 */
     fun dialogPixels(axis: Float, nowMs: Long, lastMs: Long): Pair<Int, Long>? =
         pixels(axis, nowMs, lastMs, intervalMs = 180L, stepPx = 6)
+
+    /** 正轴和设置列表一致：内容往下走，所以滚动值是负的。 */
+    fun dialogScrollPx(axis: Float, nowMs: Long, lastMs: Long): Pair<Int, Long>? {
+        val step = dialogPixels(axis, nowMs, lastMs) ?: return null
+        return -step.first to step.second
+    }
 }

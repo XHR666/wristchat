@@ -79,7 +79,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val liveReason by vm.liveReason.observeAsState("")
     val liveTool by vm.liveTool.observeAsState("")
     val thinkStart by vm.thinkStartMs.observeAsState(0L)
-    val messages = session?.messages ?: emptyList()
+    val messages = remember(frame, session) { session?.messages?.toList() ?: emptyList() }
     val draft by vm.draft.observeAsState("")
     // Markwon 全屏共享一份,避免每条消息各自初始化插件链(内存/耗时)
     val screenCtx = LocalContext.current
@@ -100,6 +100,12 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
             // 只看下标的话,流式输出会继续把画面拽回底部。
             if (!atBottom()) stickToEnd = false
             else if (!listState.isScrollInProgress) stickToEnd = true
+        }
+    }
+    LaunchedEffect(sessionId) {
+        while (true) {
+            kotlinx.coroutines.delay(1500)
+            vm.catchUpFromDisk()
         }
     }
     LaunchedEffect(sessionId, messages.size, frame, settings.autoScroll, stickToEnd) {
@@ -244,9 +250,9 @@ fun MessageItem(
         // 左右互换:开启后用户消息在左、智能体在右
         horizontalAlignment = if (isUser != settings.messageSwap) Alignment.End else Alignment.Start,
     ) {
-        val reason = if (streaming && !liveReason.isNullOrEmpty()) liveReason else m.reasoning
+        val reason = io.github.xhr666.wristchat.data.StreamText.show(m.reasoning, liveReason, streaming)
         val note = if (streaming && liveTool != null) liveTool else m.toolNote
-        val body = if (streaming && liveContent != null) liveContent else m.content
+        val body = io.github.xhr666.wristchat.data.StreamText.show(m.content, liveContent, streaming)
         if (!isUser && (reason.isNotBlank() || note.isNotBlank() || m.citations.isNotBlank())) {
             ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState, note, m.citations)
         }
@@ -342,7 +348,31 @@ private fun ThinkBlock(
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
         Row(
-            Modifier.onGloballyPositioned { headerY = it.positionInRoot().y },
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { headerY = it.positionInRoot().y }
+                .clickable {
+                    if (streaming) {
+                        wide = !wide
+                        if (wide) follow = true
+                    } else {
+                        val y0 = headerY
+                        open = !open
+                        scope.launch {
+                            var moved = false
+                            repeat(4) {
+                                androidx.compose.runtime.withFrameNanos { }
+                                val dy = ScrollAnchor.correction(ScrollAnchor.hold(y0, headerY), reverse = true)
+                                if (dy == 0f) {
+                                    if (moved) return@launch
+                                } else {
+                                    moved = true
+                                    listState.scroll { scrollBy(dy) }
+                                }
+                            }
+                        }
+                    }
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -352,30 +382,7 @@ private fun ThinkBlock(
             Text(
                 if (streaming) "↕" else if (open) "▾" else "▸",
                 color = c.accent, fontSize = 14.sp,
-                modifier = Modifier
-                    .clickable {
-                        if (streaming) {
-                            wide = !wide
-                            if (wide) follow = true
-                        } else {
-                            val y0 = headerY
-                            open = !open
-                            scope.launch {
-                                var moved = false
-                                repeat(4) {
-                                    androidx.compose.runtime.withFrameNanos { }
-                                    val dy = ScrollAnchor.correction(ScrollAnchor.hold(y0, headerY), reverse = true)
-                                    if (dy == 0f) {
-                                        if (moved) return@launch
-                                    } else {
-                                        moved = true
-                                        listState.scroll { scrollBy(dy) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
         if (streaming || open) {
@@ -487,23 +494,23 @@ private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: Setti
     parts.forEach { seg ->
         when (seg) {
             is MdTables.Seg.Prose -> MdBlock(seg.text, color, markwon, settings, raw)
-            is MdTables.Seg.Grid -> TableBlock(seg.table, settings)
+            is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color)
         }
     }
 }
 
 @Composable
-private fun TableBlock(table: MdTables.Table, settings: SettingsStore) {
+private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: Markwon, color: Int) {
     val c = LocalWrist.current
     val cols = table.header.size
     val widths = (0 until cols).map { col ->
         val texts = listOf(table.header.getOrElse(col) { "" }) + table.rows.map { it.getOrElse(col) { "" } }
-        (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 180).dp
+        (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 220).dp
     }
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-        TableRow(table.header, widths, c.text, c.border, settings.chatFont, header = true)
+        TableRow(table.header, widths, c.border, markwon, settings, color)
         table.rows.forEach { row ->
-            TableRow(row, widths, c.text, c.border, settings.chatFont, header = false)
+            TableRow(row, widths, c.border, markwon, settings, color)
         }
     }
 }
@@ -512,24 +519,21 @@ private fun TableBlock(table: MdTables.Table, settings: SettingsStore) {
 private fun TableRow(
     cells: List<String>,
     widths: List<androidx.compose.ui.unit.Dp>,
-    color: androidx.compose.ui.graphics.Color,
     border: androidx.compose.ui.graphics.Color,
-    font: String,
-    header: Boolean,
+    markwon: Markwon,
+    settings: SettingsStore,
+    color: Int,
 ) {
-    Row {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         cells.forEachIndexed { i, cell ->
-            Text(
-                cell,
-                color = color,
-                fontSize = 13.sp,
-                fontFamily = chatFamily(font),
-                fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier
+            Box(
+                Modifier
                     .width(widths.getOrElse(i) { 64.dp })
                     .border(1.dp, border)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                MdPieces(cell, color, markwon, settings, cell)
+            }
         }
     }
 }
@@ -678,7 +682,10 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
     val barInset = roundInset(w, h, topPad + barH / 2)
     // 第一行「在此输入」贴在工具栏下面,按这一行的高度算圆边,不要再叠一层 18dp。
     // 以前两层内边距把整段输入区往右推,第一字却还是被圆边切掉。
-    val editorInset = roundInset(w, h, topPad + barH + 4.dp) + 8.dp
+    val editorInset = roundInset(w, h, topPad + barH + 12.dp) + 14.dp
+    val slack = io.github.xhr666.wristchat.ui.common.RoundInsets.bottomSlack(
+        minOf(w.value, h.value), h.value - 6f,
+    )
     Column(
         Modifier
             .fillMaxSize()
@@ -763,8 +770,8 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START
                     background = null
                     val d = cx.resources.displayMetrics.density
-                    // 左右留白只由外面的圆边内缩负责,这里再加会把光标往右推一截。
-                    setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
+                    val bottom = (slack * d).toInt().coerceAtLeast((28 * d).toInt())
+                    setPadding(0, (14 * d).toInt(), 0, bottom)
                     addTextChangedListener(object : android.text.TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                         override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}

@@ -5,6 +5,11 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sqrt
 
+object PinInput {
+    fun clamp(raw: String, digits: Int = 4): String =
+        raw.filter { it.isDigit() }.take(digits.coerceAtLeast(0))
+}
+
 /**
  * 圆屏安全区计算(233dp 圆,density 2.0):
  * 圆方程 x² + y² = r²,在离圆心 dy 处,可见半宽 = sqrt(r² - dy²),
@@ -29,6 +34,13 @@ object RoundInsets {
         if (dy >= r) return r
         val halfW = sqrt(r * r - dy * dy)
         return (r - halfW).coerceAtLeast(0f)
+    }
+
+    /** 最后一行要能再往上滑进圆的宽处，不能停在和圆相切的那一行。 */
+    fun bottomSlack(diameter: Float, viewBottomFromTop: Float): Float {
+        val r = diameter / 2f
+        val safe = r + r * 0.42f
+        return (viewBottomFromTop - safe).coerceAtLeast(0f)
     }
 
     /** 计算某个垂直位置(距容器顶部的像素)所需的水平缩进(px) */

@@ -202,6 +202,8 @@ class SessionStore(private val context: Context) {
         s.totalCost = SessionAccounts.displayCost(s.totalCost, listOf(cost))
     }
 
+    fun diskStamp(id: String): Long = File(dir, "$id.json").lastModified()
+
     fun save(s: Session) {
         s.updatedAt = System.currentTimeMillis()
         val msgs = JSONArray()

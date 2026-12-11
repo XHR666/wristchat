@@ -38,10 +38,20 @@ object TikzSketch {
             val body = m.groupValues[1]
             val at = pathPoints(body).lastOrNull() ?: return@forEach
             val text = Regex("""\{([^{}]*)\}""").findAll(body).lastOrNull()?.groupValues?.get(1) ?: return@forEach
-            ops += Op.Label(at, text)
+            ops += Op.Label(at, plainLabel(text))
         }
         PgfPlot.series(src)?.let { ops += Op.Curve(it.points) }
         return ops.ifEmpty { null }
+    }
+
+    fun plainLabel(raw: String): String {
+        var s = raw
+        s = Regex("""\\(?:textbf|textit|emph|textrm|text|mbox)\{([^{}]*)\}""").replace(s) { it.groupValues[1] }
+        s = s.replace("$", "")
+        s = Regex("""\\begin\{[^{}]*\}""").replace(s, "")
+        s = Regex("""\\end\{[^{}]*\}""").replace(s, "")
+        s = Regex("""\\[a-zA-Z]+""").replace(s, "")
+        return s.trim()
     }
 
     private fun grid(a: Pair<Float, Float>, b: Pair<Float, Float>): List<Op> {

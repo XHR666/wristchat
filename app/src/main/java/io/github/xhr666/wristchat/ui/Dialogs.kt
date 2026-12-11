@@ -26,7 +26,7 @@ sealed class WSpec {
     data class Choice(val title: String, val items: List<String>, val checked: Int,
                       val onPick: (Int) -> Unit) : WSpec()
     data class Input(val title: String, val initial: String, val password: Boolean = false,
-                     val multiline: Boolean = false, val ok: String = "保存",
+                     val multiline: Boolean = false, val ok: String = "保存", val digits: Int = 0,
                      val onOk: (String) -> Unit) : WSpec()
     data class Items(val title: String, val items: List<String>, val onPick: (Int) -> Unit,
                      val neutral: String? = null, val onNeutral: (() -> Unit)? = null) : WSpec()
@@ -47,7 +47,7 @@ class DialogController {
 
     fun confirm(t: String, m: String, ok: String = "确定", countdown: Int = 0, onCancel: () -> Unit = {}, onOk: () -> Unit) { show(WSpec.Confirm(t, m, ok, countdown = countdown, onOk = onOk, onCancel = onCancel)) }
     fun choice(t: String, items: List<String>, checked: Int, onPick: (Int) -> Unit) { show(WSpec.Choice(t, items, checked, onPick)) }
-    fun input(t: String, init: String, pw: Boolean = false, ml: Boolean = false, ok: String = "保存", onOk: (String) -> Unit) { show(WSpec.Input(t, init, pw, ml, ok, onOk)) }
+    fun input(t: String, init: String, pw: Boolean = false, ml: Boolean = false, ok: String = "保存", digits: Int = 0, onOk: (String) -> Unit) { show(WSpec.Input(t, init, pw, ml, ok, digits, onOk)) }
     fun items(t: String, list: List<String>, onPick: (Int) -> Unit, neutral: String? = null, onNeutral: (() -> Unit)? = null) { show(WSpec.Items(t, list, onPick, neutral, onNeutral)) }
     fun text(t: String, body: String) { show(WSpec.Text(t, body)) }
     fun close() { spec = null }
@@ -97,6 +97,7 @@ fun WDialogHost(d: DialogController) {
                     initial = s.initial,
                     password = s.password,
                     multiline = s.multiline,
+                    digitLimit = s.digits,
                     onValueChange = { v = it },
                 )
             }

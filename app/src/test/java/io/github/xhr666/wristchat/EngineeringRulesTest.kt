@@ -526,6 +526,9 @@ class EngineeringRulesTest {
         assertEquals(6, dialog!!.first)
         assertNull(io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(8f, 2_100L, dialog.second))
         assertEquals(-6, io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(-4f, 2_200L, dialog.second)!!.first)
+        val scrolled = io.github.xhr666.wristchat.ui.CrownStep.dialogScrollPx(8f, 3_000L, 0L)
+        assertEquals(-6, scrolled!!.first)
+        assertNull(io.github.xhr666.wristchat.ui.CrownStep.dialogScrollPx(8f, 3_100L, scrolled.second))
     }
 
     @Test fun `H2 表冠震动不用手势开始常量`() {
@@ -580,6 +583,21 @@ class EngineeringRulesTest {
         val chain = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{H-C-C-C-C-C-C-H}")
         assertNotNull(chain)
         assertTrue(io.github.xhr666.wristchat.data.ChemFig.canvas(chain!!).first > 480)
+        assertEquals("氢", io.github.xhr666.wristchat.data.TikzSketch.plainLabel("\\textbf{氢}"))
+        assertEquals("A", io.github.xhr666.wristchat.data.TikzSketch.plainLabel("\\begin{center}A\\end{center}"))
+        val centered = io.github.xhr666.wristchat.data.LatexBodies.forDisplay("\\begin{center}见图\\end{center}")
+        assertFalse(centered.contains("\\begin{center}"))
+        assertTrue(centered.contains("见图"))
+        assertEquals("1234", io.github.xhr666.wristchat.ui.common.PinInput.clamp("12a345", 4))
+        assertEquals("", io.github.xhr666.wristchat.ui.common.PinInput.clamp("ab"))
+        assertTrue(io.github.xhr666.wristchat.ui.common.RoundInsets.bottomSlack(233f, 227f) > 40f)
+        assertEquals("已保存", io.github.xhr666.wristchat.data.StreamText.show("已保存", "", true))
+        assertEquals("新", io.github.xhr666.wristchat.data.StreamText.show("已保存", "新", true))
+        assertEquals(5_500L, io.github.xhr666.wristchat.data.StreamText.elapsed(1_000L, 2_500L, 4_000L))
+        assertEquals("已有新增", io.github.xhr666.wristchat.data.StreamText.mergeReason("已有", "新增"))
+        assertEquals("已有新增", io.github.xhr666.wristchat.data.StreamText.mergeReason("已有", "已有新增"))
+        val bold = io.github.xhr666.wristchat.data.MdTables.parse("| **粗** | b |\n| --- | --- |\n| 1 | 2 |")
+        assertEquals("**粗**", bold!!.header[0])
     }
 
     @Test fun `K2 233dp 圆屏上四行密码键落在圆内`() {
