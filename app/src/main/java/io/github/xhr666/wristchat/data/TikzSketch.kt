@@ -44,6 +44,15 @@ object TikzSketch {
         return ops.ifEmpty { null }
     }
 
+    /**
+     * 同一段里既有曲线又有节点时，画这张草图，节点才不会被坐标图提前截走。
+     * 只有曲线、没有节点时，交给带坐标框的图。
+     */
+    fun drawLabels(src: String): Boolean {
+        val sketch = parse(src) ?: return false
+        return PgfPlot.series(src) == null || sketch.any { it is Op.Label }
+    }
+
     fun plainLabel(raw: String): String {
         var s = raw
         s = Regex("""\\(?:textbf|textit|emph|textrm|text|mbox)\{([^{}]*)\}""").replace(s) { it.groupValues[1] }

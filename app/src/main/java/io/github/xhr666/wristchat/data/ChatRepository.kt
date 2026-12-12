@@ -322,17 +322,22 @@ class ChatRepository(
     ): Pair<Int, String> {
         val extra = settings.retryCount.coerceIn(0, 5)
         var attempt = 0
+        var delivered = false
+        val watch: (String) -> Unit = { line ->
+            if (NetRetry.sawTokens(line)) delivered = true
+            onLine(line)
+        }
         while (true) {
             if (attempt > 0) onStatus?.invoke("正在重连 ($attempt/$extra)")
             val result = try {
                 withContext(Dispatchers.IO) {
-                    Http.postJsonStream(url, body, apiKey, timeoutMs, userAgent, onLine)
+                    Http.postJsonStream(url, body, apiKey, timeoutMs, userAgent, watch)
                 }
             } catch (e: Exception) {
-                if (NetRetry.again(0, attempt, extra)) { attempt++; continue }
+                if (NetRetry.again(0, attempt, extra, delivered)) { attempt++; continue }
                 return 0 to (e.message ?: "网络错误")
             }
-            if (!NetRetry.again(result.first, attempt, extra)) return result
+            if (!NetRetry.again(result.first, attempt, extra, delivered)) return result
             attempt++
         }
     }
@@ -366,6 +371,7 @@ class ChatRepository(
             .put("model", model)
             .put("messages", messages)
             .put("stream", true)
+            .put("stream_options", JSONObject().put("include_usage", true))
         if (settings.maxTokens > 0) body.put("max_tokens", settings.maxTokens)
         if (settings.thinkingEnabled) {
             body.put("thinking", JSONObject().put("type", "enabled"))
@@ -375,6 +381,7 @@ class ChatRepository(
         }
         val acc = StringBuilder()
         val reason = StringBuilder()
+        var usage = TokenUsage()
         val (code, err) = streamWithRetry(url, body.toString(), apiKey, settings.netTimeoutSec * 1000, settings.userAgent, onStatus) { line ->
             val ev = SseEvents.parseLine(line) ?: return@streamWithRetry
             if (ev.done) return@streamWithRetry
@@ -387,10 +394,13 @@ class ChatRepository(
                 reason.append(ev.reasoning)
                 changed = true
             }
+            ev.usage?.let { usage = it }
             if (changed) onPartial(acc.toString(), reason.toString())
         }
         if (code !in 200..299) return ChatResult.Error(if (err.isBlank()) "继续生成失败" else parseError(code, err), code)
-        return ChatResult.Success(content = acc.toString(), reasoning = reason.toString(), usage = TokenUsage(), cost = 0.0, model = model)
+        val now = System.currentTimeMillis() / 1000
+        val cost = Pricing.cost(model, now, usage.cacheHit.toLong(), usage.cacheMiss.toLong(), usage.completionTokens.toLong())
+        return ChatResult.Success(content = acc.toString(), reasoning = reason.toString(), usage = usage, cost = cost, model = model)
     }
 
     /** 只记模型、声明了哪些工具、状态码。不记正文、链接和密钥。 */

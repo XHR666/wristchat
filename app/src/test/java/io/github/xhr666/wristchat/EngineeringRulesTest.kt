@@ -316,7 +316,6 @@ class EngineeringRulesTest {
         val src = "\\\\frac{1}{2}"
         val out = io.github.xhr666.wristchat.data.LatexBodies.normalize(src)
         assertEquals("\\frac{1}{2}", out)
-        assertFalse(out.startsWith("\\\\"))
     }
 
     @Test fun `E1 流式两段要拼起来，不能只留最后一段`() {
@@ -329,7 +328,6 @@ class EngineeringRulesTest {
         assertEquals("先", reasoning)
         val onlyFirst = io.github.xhr666.wristchat.data.SseChunk.fold(lines.take(1)).first
         assertEquals("你", onlyFirst)
-        assertFalse(onlyFirst == content)
     }
 
     @Test fun `L3 公式环境能被抽出来`() {
@@ -356,7 +354,7 @@ class EngineeringRulesTest {
         assertEquals(0f, io.github.xhr666.wristchat.ui.ScrollAnchor.hold(100f, 100f), 0.01f)
         assertEquals(36f, io.github.xhr666.wristchat.ui.ScrollAnchor.hold(80f, 116f), 0.01f)
         assertEquals(-20f, io.github.xhr666.wristchat.ui.ScrollAnchor.hold(100f, 80f), 0.01f)
-        assertFalse(io.github.xhr666.wristchat.ui.ScrollAnchor.hold(10f, 80f) == 79f)
+        assertEquals(70f, io.github.xhr666.wristchat.ui.ScrollAnchor.hold(10f, 80f), 0.01f)
     }
 
     @Test fun `N1 JSON null 不会变成字符串 null`() {
@@ -369,7 +367,7 @@ class EngineeringRulesTest {
     @Test fun `F1 图表公式回退成说明而不是空白`() {
         val out = FormulaText.fallback("\\begin{axis}\\addplot{x};\\end{axis}")
         assertTrue(out.contains("图表"))
-        assertFalse(out.isBlank())
+        assertFalse(out.contains("\\addplot"))
     }
 
     @Test fun `F2 普通公式画失败时仍有可读文本`() {
@@ -438,7 +436,7 @@ class EngineeringRulesTest {
         val (start, len) = RimScroll.thumb(0f, 0.2f)
         assertTrue(start >= RimScroll.TRACK_START - 0.01f)
         assertTrue(start + len <= RimScroll.TRACK_START + RimScroll.TRACK_SWEEP + 0.01f)
-        assertTrue(len <= RimScroll.TRACK_SWEEP)
+        assertEquals(8.8f, len, 0.01f)
         val (atEnd, lenEnd) = RimScroll.thumb(1f, 0.2f)
         assertTrue(atEnd > start)
         assertEquals(len, lenEnd, 0.01f)
@@ -532,7 +530,7 @@ class EngineeringRulesTest {
     }
 
     @Test fun `H2 表冠震动不用手势开始常量`() {
-        assertTrue(io.github.xhr666.wristchat.ui.CrownHaptic.viewConstant() != io.github.xhr666.wristchat.ui.CrownHaptic.GESTURE_START)
+        assertEquals(android.view.HapticFeedbackConstants.CLOCK_TICK, io.github.xhr666.wristchat.ui.CrownHaptic.viewConstant())
     }
 
     @Test fun `L7 章节命令收成标题，化学式收成下标`() {
@@ -591,6 +589,28 @@ class EngineeringRulesTest {
         assertEquals("1234", io.github.xhr666.wristchat.ui.common.PinInput.clamp("12a345", 4))
         assertEquals("", io.github.xhr666.wristchat.ui.common.PinInput.clamp("ab"))
         assertTrue(io.github.xhr666.wristchat.ui.common.RoundInsets.bottomSlack(233f, 227f) > 40f)
+        assertEquals(12, io.github.xhr666.wristchat.ui.common.RoundInsets.editorBottomPad(80, 28, 120, 40))
+        assertEquals(120, io.github.xhr666.wristchat.ui.common.RoundInsets.editorBottomPad(400, 28, 120, 40))
+        assertEquals(120, io.github.xhr666.wristchat.ui.common.RoundInsets.editorBottomPad(0, 28, 120, 40))
+        assertFalse(io.github.xhr666.wristchat.data.NetRetry.again(0, 0, 2, delivered = true))
+        assertTrue(io.github.xhr666.wristchat.data.NetRetry.again(0, 0, 2, delivered = false))
+        assertFalse(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: [DONE]"))
+        assertFalse(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[]}"))
+        assertFalse(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}"))
+        assertTrue(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}"))
+        val summed = io.github.xhr666.wristchat.data.TokenUsage(
+            promptTokens = 100, completionTokens = 20, totalTokens = 120, cacheHit = 40, cacheMiss = 60,
+        ).withContinuation(io.github.xhr666.wristchat.data.TokenUsage(
+            promptTokens = 130, completionTokens = 10, totalTokens = 140, cacheHit = 100, cacheMiss = 30,
+        ))
+        assertEquals(130, summed.promptTokens)
+        assertEquals(30, summed.completionTokens)
+        assertEquals(260, summed.totalTokens)
+        assertEquals(140, summed.cacheHit)
+        val mathTable = io.github.xhr666.wristchat.data.MdTables.parse("| 能量 | \$E=mc^2\$ |\n| --- | --- |\n| a | b |")
+        assertEquals("\$E=mc^2\$", mathTable!!.header[1])
+        assertTrue(io.github.xhr666.wristchat.data.TikzSketch.drawLabels("\\draw (0,0) -- (1,0); \\node at (1,0) {氢};"))
+        assertFalse(io.github.xhr666.wristchat.data.TikzSketch.drawLabels("\\addplot {x};"))
         assertEquals("已保存", io.github.xhr666.wristchat.data.StreamText.show("已保存", "", true))
         assertEquals("新", io.github.xhr666.wristchat.data.StreamText.show("已保存", "新", true))
         assertEquals(5_500L, io.github.xhr666.wristchat.data.StreamText.elapsed(1_000L, 2_500L, 4_000L))

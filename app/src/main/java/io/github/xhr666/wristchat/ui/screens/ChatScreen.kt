@@ -454,22 +454,7 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         MdPieces(shown, color, markwon, settings, text)
         return
     }
-    val laid = LatexBodies.layout(shown)
-    if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
-        Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp)
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        laid.blocks.forEach { block ->
-            when (block) {
-                is LatexBodies.Block.Md -> MdPieces(block.text, color, markwon, settings, text)
-                is LatexBodies.Block.Math -> MathBlock(block.body, color)
-            }
-        }
-        if (laid.pending.isNotEmpty()) {
-            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
-        }
-    }
+    DocumentBody(shown, color, markwon, settings, text)
 }
 
 private fun chatFamily(id: String): FontFamily = when (ChatFont.normalize(id)) {
@@ -482,6 +467,44 @@ private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont
     "serif" -> android.graphics.Typeface.SERIF
     "mono" -> android.graphics.Typeface.MONOSPACE
     else -> android.graphics.Typeface.DEFAULT
+}
+
+@Composable
+private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+    val parts = MdTables.split(text)
+    if (parts.isEmpty()) {
+        LaidText(text, color, markwon, settings, raw)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        parts.forEach { seg ->
+            when (seg) {
+                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw)
+                is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, latex = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaidText(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+    val c = LocalWrist.current
+    val laid = LatexBodies.layout(text)
+    if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
+        if (text.isNotBlank()) Text(text, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        laid.blocks.forEach { block ->
+            when (block) {
+                is LatexBodies.Block.Md -> MdBlock(block.text, color, markwon, settings, raw)
+                is LatexBodies.Block.Math -> MathBlock(block.body, color)
+            }
+        }
+        if (laid.pending.isNotEmpty()) {
+            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
+        }
+    }
 }
 
 @Composable
@@ -500,7 +523,7 @@ private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: Setti
 }
 
 @Composable
-private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: Markwon, color: Int) {
+private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: Markwon, color: Int, latex: Boolean = false) {
     val c = LocalWrist.current
     val cols = table.header.size
     val widths = (0 until cols).map { col ->
@@ -508,9 +531,9 @@ private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: 
         (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 220).dp
     }
     Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
-        TableRow(table.header, widths, c.border, markwon, settings, color)
+        TableRow(table.header, widths, c.border, markwon, settings, color, latex)
         table.rows.forEach { row ->
-            TableRow(row, widths, c.border, markwon, settings, color)
+            TableRow(row, widths, c.border, markwon, settings, color, latex)
         }
     }
 }
@@ -523,6 +546,7 @@ private fun TableRow(
     markwon: Markwon,
     settings: SettingsStore,
     color: Int,
+    latex: Boolean,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         cells.forEachIndexed { i, cell ->
@@ -532,7 +556,8 @@ private fun TableRow(
                     .border(1.dp, border)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
-                MdPieces(cell, color, markwon, settings, cell)
+                if (latex) LaidText(cell, color, markwon, settings, cell)
+                else MdBlock(cell, color, markwon, settings, cell)
             }
         }
     }
@@ -770,8 +795,15 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                     gravity = android.view.Gravity.TOP or android.view.Gravity.START
                     background = null
                     val d = cx.resources.displayMetrics.density
-                    val bottom = (slack * d).toInt().coerceAtLeast((28 * d).toInt())
-                    setPadding(0, (14 * d).toInt(), 0, bottom)
+                    val top = (14 * d).toInt()
+                    val want = (slack * d).toInt().coerceAtLeast((28 * d).toInt())
+                    val fit = {
+                        val line = lineHeight.coerceAtLeast((22 * d).toInt())
+                        val bottom = io.github.xhr666.wristchat.ui.common.RoundInsets.editorBottomPad(height, top, want, line)
+                        if (paddingTop != top || paddingBottom != bottom) setPadding(0, top, 0, bottom)
+                    }
+                    fit()
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
                     addTextChangedListener(object : android.text.TextWatcher {
                         override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
                         override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}

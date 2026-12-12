@@ -45,8 +45,12 @@ object RichText {
         return try {
             io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { return chemBitmap(it, color) }
             LatexBodies.boxText(body)?.let { return textBox(it, color) }
-            io.github.xhr666.wristchat.data.PgfPlot.series(body)?.let { return plotBitmap(ctx.resources, it, color) }
-            io.github.xhr666.wristchat.data.TikzSketch.parse(body)?.let { return sketchBitmap(it, color) }
+            val sketch = io.github.xhr666.wristchat.data.TikzSketch.parse(body)
+            val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
+            if (plot != null && sketch?.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Label } != true) {
+                return plotBitmap(ctx.resources, plot, color)
+            }
+            if (sketch != null) return sketchBitmap(sketch, color)
             val tv = TextView(ctx)
             tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx))
             val drawable = formula(tv, body, color)
@@ -100,9 +104,9 @@ object RichText {
         paint.color = color
         paint.strokeWidth = 3f
         paint.style = android.graphics.Paint.Style.STROKE
-        val padL = if (series.ylabel.isEmpty()) 28f else 36f
+        val padL = if (series.ylabel.isEmpty()) 28f else 44f
         val padB = if (series.xlabel.isEmpty()) 28f else 40f
-        val padT = 16f
+        val padT = if (series.ylabel.isEmpty()) 16f else 36f
         val padR = 16f
         val xs = points.map { it.first }
         val ys = points.map { it.second }
@@ -142,7 +146,7 @@ object RichText {
         if (series.xlabel.isNotEmpty()) canvas.drawText(series.xlabel, w / 2f, h - 6f, label)
         if (series.ylabel.isNotEmpty()) {
             label.textAlign = android.graphics.Paint.Align.LEFT
-            canvas.drawText(series.ylabel, 4f, padT + 14f, label)
+            canvas.drawText(series.ylabel, 4f, 22f, label)
         }
         return bmp
     }
@@ -282,7 +286,11 @@ object RichText {
                 is io.github.xhr666.wristchat.data.TikzSketch.Op.Label -> pts += op.at
             }
         }
-        return drawScene(pts, color, io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(400), 260) { canvas, mapX, mapY, paint ->
+        return drawScene(
+            pts, color,
+            io.github.xhr666.wristchat.ui.FormulaLayout.plotWidth(400), 260,
+            if (ops.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Label }) 56f else 24f,
+        ) { canvas, mapX, mapY, paint ->
             ops.forEach { op ->
                 when (op) {
                     is io.github.xhr666.wristchat.data.TikzSketch.Op.Poly -> {
@@ -319,6 +327,7 @@ object RichText {
         color: Int,
         w: Int,
         h: Int,
+        padTop: Float = 24f,
         draw: (android.graphics.Canvas, (Float) -> Float, (Float) -> Float, android.graphics.Paint) -> Unit,
     ): android.graphics.Bitmap {
         val bmp = android.graphics.Bitmap.createBitmap(w.coerceAtLeast(1), h.coerceAtLeast(1), android.graphics.Bitmap.Config.ARGB_8888)
@@ -327,7 +336,8 @@ object RichText {
         paint.color = color
         paint.strokeWidth = 3f
         paint.style = android.graphics.Paint.Style.STROKE
-        val pad = 24f
+        val padX = 24f
+        val padBottom = 24f
         val xs = pts.map { it.first }
         val ys = pts.map { it.second }
         val minX = xs.minOrNull() ?: 0f
@@ -336,8 +346,8 @@ object RichText {
         val maxY = ys.maxOrNull() ?: 1f
         val dx = maxX - minX
         val dy = maxY - minY
-        fun mapX(x: Float) = if (dx < 1e-3f) w / 2f else pad + (x - minX) / dx * (w - 2 * pad)
-        fun mapY(y: Float) = if (dy < 1e-3f) h / 2f else h - pad - (y - minY) / dy * (h - 2 * pad)
+        fun mapX(x: Float) = if (dx < 1e-3f) w / 2f else padX + (x - minX) / dx * (w - 2 * padX)
+        fun mapY(y: Float) = if (dy < 1e-3f) h / 2f else h - padBottom - (y - minY) / dy * (h - padTop - padBottom)
         draw(canvas, ::mapX, ::mapY, paint)
         return bmp
     }

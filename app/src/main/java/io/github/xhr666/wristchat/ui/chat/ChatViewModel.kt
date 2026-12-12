@@ -420,11 +420,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is ChatResult.Error -> {
                     _status.value = result.message
-                    val i = s.messages.indexOfLast { it.ts == aiTs }
-                    val prior = if (i >= 0) s.messages[i].content else ""
-                    val text = if (prior.isBlank()) "⚠️ ${result.message}" else prior + "\n⚠️ ${result.message}"
-                    replaceAssistant(s, aiTs, text, if (i >= 0) s.messages[i].reasoning else "", null, 0.0,
-                        incomplete = prior.isNotBlank())
+                    val savedMsg = s.messages.lastOrNull { it.ts == aiTs }
+                    val live = _liveContent.value.orEmpty().substringBefore("\n⚠️")
+                    val saved = savedMsg?.content.orEmpty().substringBefore("\n⚠️")
+                    val base = if (live.length >= saved.length) live else saved
+                    val liveReason = _liveReason.value.orEmpty()
+                    val reason = if (liveReason.length >= savedMsg?.reasoning.orEmpty().length) liveReason else savedMsg?.reasoning.orEmpty()
+                    val text = if (base.isBlank()) "⚠️ ${result.message}" else "$base\n⚠️ ${result.message}"
+                    val elapsed = if (thinkStart == 0L) savedMsg?.reasoningMs ?: 0L else System.currentTimeMillis() - thinkStart
+                    replaceAssistant(s, aiTs, text, reason, savedMsg?.usage, savedMsg?.cost ?: 0.0,
+                        reasoningMs = elapsed, toolNote = _liveTool.value.orEmpty(), incomplete = base.isNotBlank())
                     persist(s)
                     bump()
                 }
@@ -464,27 +469,61 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 for ((extra, reason) in updates) {
                     val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
                     val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, reason)
-                    replaceAssistant(s, last.ts, partial + extra, merged, null, 0.0, reasoningMs = elapsed, incomplete = true)
+                    val text = partial + extra
+                    _liveContent.value = text
+                    _liveReason.value = merged
+                    replaceAssistant(s, last.ts, text, merged, last.usage, last.cost, reasoningMs = elapsed, incomplete = true)
+                }
+            }
+            val keep = launch(kotlinx.coroutines.Dispatchers.IO) {
+                while (isActive) {
+                    kotlinx.coroutines.delay(400)
+                    val c = _liveContent.value.orEmpty()
+                    val r = _liveReason.value.orEmpty()
+                    if (c.isEmpty() && r.isEmpty()) continue
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
+                        replaceAssistant(s, last.ts, c, r, last.usage, last.cost, reasoningMs = elapsed, incomplete = true)
+                    }
+                    persist(s)
                 }
             }
             val result = repo.continuePartial(history, partial, priorReason, onStatus = { _status.value = it }) { extra, reason ->
+                val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, reason)
+                _liveContent.postValue(partial + extra)
+                _liveReason.postValue(merged)
                 if (settings.streamOutput) updates.trySend(extra to reason)
             }
             updates.close()
             paint.join()
+            keep.cancelAndJoin()
             when (result) {
                 is ChatResult.Success -> {
                     val text = if (result.content.isBlank()) partial else partial + result.content
                     val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
                     val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, result.reasoning)
-                    replaceAssistant(s, last.ts, text, merged, result.usage, result.cost,
-                        reasoningMs = elapsed, incomplete = false)
+                    val prev = s.messages.lastOrNull { it.ts == last.ts && it.role == "assistant" }
+                    val usage = when {
+                        result.usage.counted() && prev?.usage != null -> prev.usage.withContinuation(result.usage)
+                        result.usage.counted() -> result.usage
+                        else -> prev?.usage
+                    }
+                    val cost = (prev?.cost ?: 0.0) + result.cost
+                    replaceAssistant(s, last.ts, text, merged, usage, cost, reasoningMs = elapsed, incomplete = false)
                     persist(s)
                     _status.value = null
                 }
                 is ChatResult.Error -> {
                     _status.value = result.message
-                    replaceAssistant(s, last.ts, partial, priorReason, null, 0.0, reasoningMs = priorMs, incomplete = true)
+                    val live = _liveContent.value.orEmpty().substringBefore("\n⚠️")
+                    val saved = s.messages.lastOrNull { it.ts == last.ts }?.content.orEmpty().substringBefore("\n⚠️")
+                    val base = if (live.length >= saved.length) live else saved
+                    val text = if (base.isBlank()) "⚠️ ${result.message}" else "$base\n⚠️ ${result.message}"
+                    val reason = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, _liveReason.value.orEmpty())
+                    val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
+                    val prev = s.messages.lastOrNull { it.ts == last.ts && it.role == "assistant" }
+                    replaceAssistant(s, last.ts, text, reason, prev?.usage, prev?.cost ?: 0.0,
+                        reasoningMs = elapsed, incomplete = base.isNotBlank())
                     persist(s)
                 }
             }

@@ -38,6 +38,19 @@ data class TokenUsage(
 ) {
     fun cacheHitRate(): Float =
         if (promptTokens > 0) cacheHit.toFloat() / promptTokens else 0f
+
+    fun counted(): Boolean =
+        totalTokens > 0 || completionTokens > 0 || promptTokens > 0 || reasoningTokens > 0
+
+    /** 续写是另一次请求。上下文用新请求的 prompt，输出和总 tokens 累加，避免把旧上下文再加一遍。 */
+    fun withContinuation(next: TokenUsage): TokenUsage = copy(
+        promptTokens = next.promptTokens,
+        cacheHit = cacheHit + next.cacheHit,
+        cacheMiss = cacheMiss + next.cacheMiss,
+        completionTokens = completionTokens + next.completionTokens,
+        totalTokens = totalTokens + next.totalTokens,
+        reasoningTokens = reasoningTokens + next.reasoningTokens,
+    )
 }
 
 data class Session(

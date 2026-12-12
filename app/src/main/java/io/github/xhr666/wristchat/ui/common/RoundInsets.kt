@@ -36,6 +36,16 @@ object RoundInsets {
         return (r - halfW).coerceAtLeast(0f)
     }
 
+    /**
+     * 键盘把输入框压矮之后，底部留白不能超过「还能放下一行」的空间。
+     * 高度还是 0 时先用想要的留白，等测量完再收。
+     */
+    fun editorBottomPad(viewHeightPx: Int, topPx: Int, wantedBottomPx: Int, linePx: Int): Int {
+        if (viewHeightPx <= 0) return wantedBottomPx
+        val room = viewHeightPx - topPx - linePx.coerceAtLeast(1)
+        return wantedBottomPx.coerceAtMost(room.coerceAtLeast(0))
+    }
+
     /** 最后一行要能再往上滑进圆的宽处，不能停在和圆相切的那一行。 */
     fun bottomSlack(diameter: Float, viewBottomFromTop: Float): Float {
         val r = diameter / 2f
