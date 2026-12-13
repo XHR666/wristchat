@@ -194,6 +194,7 @@ class ChatRepository(
             AppLog.i("api", apiLine(model, declared, code, liveNote.isNotBlank()))
         } else {
             val acc = StreamAccum()
+            var lastPaint = 0L
             val (code, err) = streamWithRetry(url, body.toString(), apiKey, timeoutMs, userAgent, onStatus) { line ->
                         val ev = SseEvents.parseLine(line) ?: return@streamWithRetry
                         if (ev.done) return@streamWithRetry
@@ -205,7 +206,11 @@ class ChatRepository(
                         if (step.isNotEmpty()) acc.addNote(acc.reasoning.length, step)
                         val cites = ToolTrace.citationLines(acc.annotations)
                         if (cites.isNotEmpty()) acc.addNote(acc.reasoning.length, cites)
-                        onPartial.invoke(acc.content.toString(), acc.reasoning.toString(), acc.toolNote())
+                        val now = System.currentTimeMillis()
+                        if (PartialPace.due(lastPaint, now)) {
+                            lastPaint = now
+                            onPartial.invoke(acc.content.toString(), acc.reasoning.toString(), acc.toolNote())
+                        }
                     }
             if (code !in 200..299) {
                 AppLog.i("api", apiLine(model, declared, code, false))
@@ -382,6 +387,7 @@ class ChatRepository(
         val acc = StringBuilder()
         val reason = StringBuilder()
         var usage = TokenUsage()
+        var lastPaint = 0L
         val (code, err) = streamWithRetry(url, body.toString(), apiKey, settings.netTimeoutSec * 1000, settings.userAgent, onStatus) { line ->
             val ev = SseEvents.parseLine(line) ?: return@streamWithRetry
             if (ev.done) return@streamWithRetry
@@ -395,7 +401,11 @@ class ChatRepository(
                 changed = true
             }
             ev.usage?.let { usage = it }
-            if (changed) onPartial(acc.toString(), reason.toString())
+            val now = System.currentTimeMillis()
+            if (changed && PartialPace.due(lastPaint, now)) {
+                lastPaint = now
+                onPartial(acc.toString(), reason.toString())
+            }
         }
         if (code !in 200..299) return ChatResult.Error(if (err.isBlank()) "继续生成失败" else parseError(code, err), code)
         val now = System.currentTimeMillis() / 1000

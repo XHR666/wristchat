@@ -520,13 +520,24 @@ class EngineeringRulesTest {
         assertEquals(12, first!!.first)
         assertNull(io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_040L, first.second))
         assertEquals(-12, io.github.xhr666.wristchat.ui.CrownStep.pixels(-3f, 1_100L, first.second)!!.first)
-        val dialog = io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(8f, 2_000L, 0L)
-        assertEquals(6, dialog!!.first)
-        assertNull(io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(8f, 2_100L, dialog.second))
-        assertEquals(-6, io.github.xhr666.wristchat.ui.CrownStep.dialogPixels(-4f, 2_200L, dialog.second)!!.first)
-        val scrolled = io.github.xhr666.wristchat.ui.CrownStep.dialogScrollPx(8f, 3_000L, 0L)
-        assertEquals(-6, scrolled!!.first)
-        assertNull(io.github.xhr666.wristchat.ui.CrownStep.dialogScrollPx(8f, 3_100L, scrolled.second))
+        val dialog = io.github.xhr666.wristchat.ui.CrownStep.dialogDelta(2f, 64f)
+        assertEquals(-64f, dialog, 0.01f)
+        assertEquals(64f, io.github.xhr666.wristchat.ui.CrownStep.dialogDelta(-2f, 64f), 0.01f)
+        assertEquals(0f, io.github.xhr666.wristchat.ui.CrownStep.dialogDelta(0f, 64f), 0.01f)
+        val tick = io.github.xhr666.wristchat.ui.CrownTick.take(0f, 30f, 1_000L, 0L, 48f, 120L)
+        assertFalse(tick.third)
+        val fired = io.github.xhr666.wristchat.ui.CrownTick.take(tick.first, 20f, 1_000L, 0L, 48f, 120L)
+        assertTrue(fired.third)
+        val held = io.github.xhr666.wristchat.ui.CrownTick.take(0f, 80f, 1_050L, 1_000L, 48f, 120L)
+        assertFalse(held.third)
+        val mid = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(200f, 90f, 110f)
+        val edge = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(200f, 170f, 198f)
+        val nearer = io.github.xhr666.wristchat.ui.common.RoundInsets.chordInset(200f, 200f, 198f)
+        assertEquals(nearer, edge, 0.01f)
+        assertTrue(edge > mid + 20f)
+        val fitted = io.github.xhr666.wristchat.ui.common.RoundInsets.dialogBox(233f, 168f, 190f)
+        assertTrue(fitted.first < 190f)
+        assertTrue(fitted.first > 120f)
     }
 
     @Test fun `H2 表冠震动不用手势开始常量`() {
@@ -598,6 +609,8 @@ class EngineeringRulesTest {
         assertFalse(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[]}"))
         assertFalse(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}"))
         assertTrue(io.github.xhr666.wristchat.data.NetRetry.sawTokens("data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}"))
+        assertFalse(io.github.xhr666.wristchat.data.PartialPace.due(1_000L, 1_050L, 80L))
+        assertTrue(io.github.xhr666.wristchat.data.PartialPace.due(1_000L, 1_080L, 80L))
         val summed = io.github.xhr666.wristchat.data.TokenUsage(
             promptTokens = 100, completionTokens = 20, totalTokens = 120, cacheHit = 40, cacheMiss = 60,
         ).withContinuation(io.github.xhr666.wristchat.data.TokenUsage(

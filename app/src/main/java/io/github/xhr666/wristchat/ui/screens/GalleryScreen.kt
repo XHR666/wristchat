@@ -131,8 +131,11 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     // weight(1f):把剩余高度给网格,底部"完成"按钮才有位置(原来 fillMaxSize 会把它挤没)
-                    modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 10.dp),
-                    contentPadding = PaddingValues(top = 6.dp, bottom = LocalRoundBottom.current),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(
+                        start = 10.dp, end = 10.dp,
+                        top = 6.dp, bottom = LocalListBottomPad.current,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {

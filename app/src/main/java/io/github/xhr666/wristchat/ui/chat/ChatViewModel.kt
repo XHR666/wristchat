@@ -86,20 +86,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var thinkStart = 0L
 
     /** 已经看过的会话文件时间。磁盘比这新，说明界面漏掉了一次保存。 */
-    private var seenStamp = 0L
+    @Volatile private var seenStamp = 0L
 
     private fun persist(s: Session) {
         sessionStore.save(s)
         seenStamp = sessionStore.diskStamp(s.id)
     }
 
-    /** 网络波动后界面还停在旧列表时，把磁盘上更新的会话补回来。生成中不用磁盘覆盖内存。 */
-    fun catchUpFromDisk() {
+    /** 网络波动后界面还停在旧列表时，把磁盘上更新的会话补回来。生成中不用磁盘覆盖内存。读文件放在后台。 */
+    suspend fun catchUpFromDisk() {
         if (_sending.value == true) return
         val cur = _session.value ?: return
-        val stamp = sessionStore.diskStamp(cur.id)
-        if (stamp <= seenStamp) return
-        val fresh = sessionStore.load(cur.id) ?: return
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val stamp = sessionStore.diskStamp(cur.id)
+            if (stamp <= seenStamp) return@withContext null
+            val fresh = sessionStore.load(cur.id) ?: return@withContext null
+            stamp to fresh
+        } ?: return
+        if (_sending.value == true) return
+        val (stamp, fresh) = loaded
         seenStamp = stamp
         val last = cur.messages.lastOrNull()
         val next = fresh.messages.lastOrNull()
@@ -152,16 +157,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 负一屏选择会话(草稿保留):单文件解析,切换后会话完整加载 */
     fun setCurrentSession(id: String) {
-        // 从"空的新会话"切走时,把那个空会话删掉,列表里不再显示
         val old = _session.value
         if (old != null && old.id != id && old.messages.isEmpty() && old.title == "新会话") {
-            sessionStore.delete(old.id)
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { sessionStore.delete(old.id) }
         }
-        val s = sessionStore.load(id) ?: return
-        _session.value = s
-        seenStamp = sessionStore.diskStamp(s.id)
-        _title.value = s.title
-        refreshDetails()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val s = sessionStore.load(id) ?: return@launch
+            val stamp = sessionStore.diskStamp(s.id)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                _session.value = s
+                seenStamp = stamp
+                _title.value = s.title
+                refreshDetails()
+            }
+        }
     }
 
     /** 负一屏删除会话 */
@@ -348,12 +357,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = _session.value ?: return false
         val ts = System.currentTimeMillis()
         val userMsg = ChatMessage(role = "user", content = trimmed, imgs = imageFiles, ts = ts)
-        // 先落库(即使请求失败,用户消息也保留)
+        // 先放进内存，落盘放到后台，点击不必等整份会话写完。
         s.messages.add(userMsg)
         val aiTs = ts + 1
         s.messages.add(ChatMessage(role = "assistant", content = "", ts = aiTs))
         _session.value = s
-        persist(s)
         bump()
         clearDraft()   // 纯图片消息也要清掉草稿文件,否则下次启动会把旧文本恢复出来
         refreshSessions()   // 立刻让左侧列表包含这个会话
@@ -366,6 +374,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _liveTool.value = ""
 
         viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(s) }
             // 上下文压缩检查
             maybeCompress(s)
             // 历史不含刚追加的这条用户消息和占位回复(仓库会把提问作为本轮带上去)

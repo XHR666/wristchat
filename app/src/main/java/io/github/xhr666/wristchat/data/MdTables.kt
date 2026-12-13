@@ -53,8 +53,9 @@ object MdTables {
 
     private fun isRow(line: String): Boolean = line.trim().startsWith("|") && line.contains('|')
 
-    private fun isSep(line: String): Boolean =
-        Regex("""^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$""").matches(line.trim())
+    private val sep = Regex("""^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$""")
+
+    private fun isSep(line: String): Boolean = sep.matches(line.trim())
 
     private fun cells(line: String): List<String> {
         val parts = line.trim().trim('|').split('|')

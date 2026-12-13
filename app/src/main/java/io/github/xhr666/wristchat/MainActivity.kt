@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import cc.star0.wear.lib.cnwearoverlay.runtime.CnWearOverlay
 import io.github.xhr666.wristchat.ui.CrownHaptic
+import io.github.xhr666.wristchat.ui.CrownTick
 import io.github.xhr666.wristchat.ui.RotaryBus
 import io.github.xhr666.wristchat.ui.WristAppRoot
 import io.github.xhr666.wristchat.ui.common.ScaleManager
@@ -21,6 +22,7 @@ class MainActivity : ComponentActivity() {
     private val foregroundEpoch = androidx.compose.runtime.mutableStateOf(0)
     private val contentCovered = androidx.compose.runtime.mutableStateOf(false)
     private var stoppedAt = 0L
+    private var hapticCarry = 0f
     private var lastCrownHaptic = 0L
 
     override fun onPause() {
@@ -87,13 +89,17 @@ class MainActivity : ComponentActivity() {
                 if (kotlin.math.abs(v) > 0.001f) {
                     val factor = android.view.ViewConfiguration.get(this).scaledVerticalScrollFactor
                     // 向下转表冠 = 内容向下走。覆盖层只换轴、不取反,这里补上方向。
-                    RotaryBus.emit((-v * factor).toInt())
+                    val px = (-v * factor).toInt()
+                    RotaryBus.emit(px)
                     if (settings.crownHaptic) {
-                        val view = window.decorView
-                        view.post {
-                            if (android.os.SystemClock.uptimeMillis() - lastCrownHaptic < 36L) return@post
-                            lastCrownHaptic = android.os.SystemClock.uptimeMillis()
-                            CrownHaptic.buzz(view)
+                        val now = android.os.SystemClock.uptimeMillis()
+                        val threshold = 48f * resources.displayMetrics.density
+                        val tick = CrownTick.take(hapticCarry, px.toFloat(), now, lastCrownHaptic, threshold, 120L)
+                        hapticCarry = tick.first
+                        if (tick.third) {
+                            lastCrownHaptic = tick.second
+                            val view = window.decorView
+                            view.post { CrownHaptic.buzz(view) }
                         }
                     }
                     return true

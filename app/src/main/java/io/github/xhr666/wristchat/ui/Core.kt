@@ -148,6 +148,27 @@ fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
 }
 
 @Composable
+fun Modifier.roundEnds(): Modifier {
+    val density = LocalDensity.current
+    val cfg = LocalConfiguration.current
+    val screenPx = with(density) { minOf(cfg.screenWidthDp, cfg.screenHeightDp).dp.toPx() }
+    var pad by remember { mutableStateOf(2.dp) }
+    val minContent = 96.dp
+    val screenDp = with(density) { screenPx.toDp() }
+    val maxPad = ((screenDp - minContent) / 2).coerceAtLeast(2.dp)
+    return this
+        .onGloballyPositioned { coords ->
+            val top = coords.positionInRoot().y
+            val bottom = top + coords.size.height
+            val inset = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(screenPx, top, bottom)
+            val bucket = with(density) { (kotlin.math.round(inset / density.density / 4f) * 4f).dp } + 2.dp
+            val next = bucket.coerceIn(2.dp, maxPad)
+            if (next != pad) pad = next
+        }
+        .padding(horizontal = pad)
+}
+
+@Composable
 fun Modifier.centerFocus(maxShrink: Float = 0.14f, maxDim: Float = 0.45f): Modifier {
     val scale = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     val alpha = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
@@ -335,8 +356,8 @@ fun RimArc(start: Float, sweep: Float) {
 @Composable
 fun SwipeBackContainer(onBack: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
-    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
-    var widthPx by remember { mutableStateOf(1f) }
+    val offset = remember { mutableFloatStateOf(0f) }
+    var widthPx by remember { mutableFloatStateOf(1f) }
     Box(
         Modifier
             .fillMaxSize()
@@ -344,30 +365,42 @@ fun SwipeBackContainer(onBack: () -> Unit, content: @Composable () -> Unit) {
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, drag ->
-                        scope.launch { offset.snapTo((offset.value + drag).coerceIn(0f, widthPx)) }
+                        offset.floatValue = (offset.floatValue + drag).coerceIn(0f, widthPx)
                     },
                     onDragEnd = {
                         val w = widthPx
+                        val start = offset.floatValue
                         scope.launch {
-                            if (offset.value > w * 0.26f) {
-                                offset.animateTo(w, androidx.compose.animation.core.tween(150))
-                                offset.snapTo(0f)
+                            val anim = androidx.compose.animation.core.Animatable(start)
+                            if (start > w * 0.26f) {
+                                anim.animateTo(w, androidx.compose.animation.core.tween(150)) {
+                                    offset.floatValue = value
+                                }
+                                offset.floatValue = 0f
                                 onBack()
                             } else {
-                                offset.animateTo(0f, androidx.compose.animation.core.spring(
-                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
+                                anim.animateTo(0f, androidx.compose.animation.core.spring(
+                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
+                                    offset.floatValue = value
+                                }
                             }
                         }
                     },
                     onDragCancel = {
-                        scope.launch { offset.animateTo(0f, androidx.compose.animation.core.spring(
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) }
+                        val start = offset.floatValue
+                        scope.launch {
+                            androidx.compose.animation.core.Animatable(start).animateTo(0f,
+                                androidx.compose.animation.core.spring(
+                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
+                                offset.floatValue = value
+                            }
+                        }
                     },
                 )
             },
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer {
-            translationX = offset.value
+            translationX = offset.floatValue
             shape = androidx.compose.foundation.shape.CircleShape
             clip = true
         }) { content() }
@@ -408,6 +441,7 @@ fun WCard(title: String, value: String = "", modifier: Modifier = Modifier,
     val c = LocalWrist.current
     val shape = RoundedCornerShape(16.dp)
     var m = modifier
+        .roundEnds()
         .centerFocus()
         .fillMaxWidth()
         .padding(vertical = 4.dp)

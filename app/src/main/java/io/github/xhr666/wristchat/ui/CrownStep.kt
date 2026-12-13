@@ -1,6 +1,6 @@
 package io.github.xhr666.wristchat.ui
 
-/** 弹窗里的表冠：一格固定像素，并且短时间里的重复事件只算一格。 */
+/** 弹窗里的表冠：和设置列表同一套换算，每个事件都算，不再按时间丢掉中间的格。 */
 object CrownStep {
     fun pixels(
         axis: Float,
@@ -15,13 +15,12 @@ object CrownStep {
         return sign * stepPx to nowMs
     }
 
-    /** 选项很少的弹窗。一格 6 像素，180 毫秒内的连发不算。 */
-    fun dialogPixels(axis: Float, nowMs: Long, lastMs: Long): Pair<Int, Long>? =
-        pixels(axis, nowMs, lastMs, intervalMs = 180L, stepPx = 6)
-
-    /** 正轴和设置列表一致：内容往下走，所以滚动值是负的。 */
-    fun dialogScrollPx(axis: Float, nowMs: Long, lastMs: Long): Pair<Int, Long>? {
-        val step = dialogPixels(axis, nowMs, lastMs) ?: return null
-        return -step.first to step.second
+    /**
+     * 正轴和设置列表一致，内容往下走，所以是负的。
+     * 列表用完整的滚轮系数。弹窗选项少，用一半，避免一下滑过，但仍然线性跟手。
+     */
+    fun dialogDelta(axis: Float, listFactorPx: Float): Float {
+        if (kotlin.math.abs(axis) <= 0.001f || listFactorPx <= 0f) return 0f
+        return -axis * listFactorPx * 0.5f
     }
 }

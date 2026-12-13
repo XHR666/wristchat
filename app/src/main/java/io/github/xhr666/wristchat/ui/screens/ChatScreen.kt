@@ -80,7 +80,6 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val liveTool by vm.liveTool.observeAsState("")
     val thinkStart by vm.thinkStartMs.observeAsState(0L)
     val messages = remember(frame, session) { session?.messages?.toList() ?: emptyList() }
-    val draft by vm.draft.observeAsState("")
     // Markwon 全屏共享一份,避免每条消息各自初始化插件链(内存/耗时)
     val screenCtx = LocalContext.current
     val markwon = remember { Markwon.create(screenCtx) }
@@ -103,13 +102,18 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
         }
     }
     LaunchedEffect(sessionId) {
+        kotlinx.coroutines.delay(4000)
         while (true) {
-            kotlinx.coroutines.delay(1500)
             vm.catchUpFromDisk()
+            kotlinx.coroutines.delay(2000)
         }
     }
-    LaunchedEffect(sessionId, messages.size, frame, settings.autoScroll, stickToEnd) {
+    val tailMark = messages.lastOrNull()?.let { it.content.length + it.reasoning.length } ?: 0
+    LaunchedEffect(sessionId, tailMark, settings.autoScroll, stickToEnd) {
         if (!settings.autoScroll || !stickToEnd || messages.isEmpty() || !atBottom()) return@LaunchedEffect
+        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(48)
+        if (!stickToEnd) return@LaunchedEffect
         following = true
         try {
             listState.scrollToItem(0)
@@ -164,7 +168,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = LocalRoundBottom.current),
+                contentPadding = PaddingValues(top = 6.dp, bottom = LocalRoundBottom.current),
             ) {
                 itemsIndexed(messages.asReversed(), key = { _, m -> "${m.role}-${m.ts}" }) { _, m ->
                     MessageItem(
@@ -185,6 +189,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                         .padding(start = 46.dp, bottom = 4.dp)
                         .clickable { vm.continueLast() })
             }
+            val draft by vm.draft.observeAsState("")
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -246,6 +251,7 @@ fun MessageItem(
     Column(
         Modifier
             .fillMaxWidth()
+            .roundEnds()
             .padding(vertical = 3.dp),
         // 左右互换:开启后用户消息在左、智能体在右
         horizontalAlignment = if (isUser != settings.messageSwap) Alignment.End else Alignment.Start,
@@ -471,7 +477,7 @@ private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont
 
 @Composable
 private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
-    val parts = MdTables.split(text)
+    val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
         LaidText(text, color, markwon, settings, raw)
         return
@@ -489,7 +495,7 @@ private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: S
 @Composable
 private fun LaidText(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
     val c = LocalWrist.current
-    val laid = LatexBodies.layout(text)
+    val laid = remember(text) { LatexBodies.layout(text) }
     if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
         if (text.isNotBlank()) Text(text, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
         return
@@ -509,7 +515,7 @@ private fun LaidText(text: String, color: Int, markwon: Markwon, settings: Setti
 
 @Composable
 private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
-    val parts = MdTables.split(text)
+    val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
         MdBlock(text, color, markwon, settings, raw)
         return
@@ -565,6 +571,7 @@ private fun TableRow(
 
 @Composable
 private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+    val spanned = remember(text, markwon) { markwon.toMarkdown(text) }
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { ctx2 ->
@@ -588,7 +595,10 @@ private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: Settin
             tv.setHorizontallyScrolling(!settings.codeWrap)
             tv.setTextColor(color)
             tv.typeface = chatTypeface(settings.chatFont)
-            tv.text = markwon.toMarkdown(text)
+            if (tv.tag !== spanned) {
+                tv.tag = spanned
+                tv.text = spanned
+            }
         },
     )
 }
@@ -671,7 +681,6 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
     }
 
     // 用独立 Dialog 窗口承载:键盘弹出不会把按钮挤出屏幕,也不受 Pager 影响(不会划出空白页)
-    val dialogView = androidx.compose.ui.platform.LocalView.current
     androidx.compose.ui.window.Dialog(
         onDismissRequest = { closeWithSave() },
         properties = androidx.compose.ui.window.DialogProperties(
@@ -679,8 +688,8 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
             dismissOnClickOutside = false,
         ),
     ) {
-    SideEffect {
-        // 关掉系统窗口动画(切换显示大小后弹窗会从角落滑入的 bug)
+    val dialogView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(dialogView) {
         (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.apply {
             setWindowAnimations(0)
             setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -689,6 +698,7 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
             setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT)
         }
+        onDispose { }
     }
     Box(Modifier.fillMaxSize().background(c.bg)) {
     // 底层:吃掉落在空白处的触摸,避免手势穿透到下层页面(否则会闪出空白页的黑块)。

@@ -46,6 +46,28 @@ object RoundInsets {
         return wantedBottomPx.coerceAtMost(room.coerceAtLeast(0))
     }
 
+    /**
+     * 长条在某一高度上的左右留白。
+     * 宽度由更靠近圆边的那一条边决定，两端才落在圆上，而不是整页缩成一个内接矩形。
+     * 屏幕中间的弦更宽，弧和矩形之间的区域可以显示内容。
+     */
+    fun barInset(diameter: Float, itemTop: Float, itemBottom: Float): Float {
+        if (diameter <= 0f) return 0f
+        val top = chordInset(diameter, diameter, itemTop.coerceIn(0f, diameter))
+        val bottom = chordInset(diameter, diameter, itemBottom.coerceIn(0f, diameter))
+        return maxOf(top, bottom)
+    }
+
+    /** 弹窗卡片的宽和高。卡片四角落在圆上，不再把矩形伸出圆外再靠圆角藏起来。 */
+    fun dialogBox(diameter: Float, maxHeight: Float, widthCap: Float): Pair<Float, Float> {
+        if (diameter <= 0f) return 0f to 0f
+        val height = maxHeight.coerceIn(0f, diameter)
+        val edge = ((diameter - height) / 2f).coerceAtLeast(0f)
+        val inset = chordInset(diameter, diameter, edge)
+        val width = (diameter - 2f * inset).coerceAtMost(widthCap).coerceAtLeast(0f)
+        return width to height
+    }
+
     /** 最后一行要能再往上滑进圆的宽处，不能停在和圆相切的那一行。 */
     fun bottomSlack(diameter: Float, viewBottomFromTop: Float): Float {
         val r = diameter / 2f

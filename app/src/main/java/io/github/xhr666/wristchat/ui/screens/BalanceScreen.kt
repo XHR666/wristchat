@@ -49,7 +49,7 @@ fun BalanceScreen(settings: SettingsStore) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = LocalListBottomPad.current),
+            contentPadding = PaddingValues(top = 8.dp, bottom = LocalListBottomPad.current),
         ) {
             item {
                 val ago = if (updatedMillis <= 0L) "" else {
@@ -57,13 +57,13 @@ fun BalanceScreen(settings: SettingsStore) {
                     "更新于 $updated（${sec}秒前）"
                 }
                 if (ago.isNotEmpty()) Text(ago, color = c.hint, fontSize = 11.sp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), textAlign = TextAlign.Center)
+                    modifier = Modifier.roundEnds().fillMaxWidth().padding(bottom = 6.dp), textAlign = TextAlign.Center)
                 Text(ui?.peakLabel ?: "", color = c.text, fontSize = 12.sp, lineHeight = 16.sp,
-                    modifier = Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(10.dp))
+                    modifier = Modifier.roundEnds().fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(10.dp))
             }
             item {
                 Text(ui?.total ?: "--", color = c.text, fontSize = 42.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp), textAlign = TextAlign.Center)
+                    modifier = Modifier.roundEnds().fillMaxWidth().padding(top = 12.dp), textAlign = TextAlign.Center)
             }
             item {
                 Text(ui?.available ?: "", color = if (ui?.available?.contains("✓") == true) c.accent else c.hint,

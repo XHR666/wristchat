@@ -74,7 +74,6 @@ fun SettingsMenuScreen(settings: SettingsStore) {
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     // 圆表:首项居中 + 末项也能滚到中间(官方 ScalingLazyColumn 的居中语义)
                     contentPadding = PaddingValues(
-                        start = 18.dp, end = 18.dp,
                         top = LocalListCenterPad.current,
                         bottom = LocalListBottomPad.current),
                 ) {
@@ -127,7 +126,6 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                 scrollIndicator = if (!syncOpen && logPage == null) listState else null) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 18.dp, end = 18.dp,
                         top = LocalListCenterPad.current,
                         bottom = LocalListBottomPad.current)) {
                     settings.rev

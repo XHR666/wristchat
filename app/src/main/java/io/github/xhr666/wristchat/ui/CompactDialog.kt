@@ -46,17 +46,14 @@ fun CompactDialog(
 ) {
     val c = LocalWrist.current
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    // 圆屏安全尺寸:矩形中心在屏幕中心时,四角必须落在圆内。
-    // 22dp 圆角会让"可见角"向内缩约 6.5dp,所以用 rc = r + 6.5 做补偿,可以在不被切的前提下把弹窗做大。
     val sw = cfg.screenWidthDp.toFloat()
     val sh = cfg.screenHeightDp.toFloat()
-    val radius = minOf(sw, sh) / 2f
-    // 允许四角略微越出圆(约 11dp),22dp 圆角会把这部分藏进不可见区,视觉上不会被切
-    val rc = radius + 11f
-    val maxW = minOf(sw * 0.82f, 190f)
-    val halfW = maxW / 2f
-    val maxHByCircle = 2f * kotlin.math.sqrt((rc * rc - halfW * halfW).coerceAtLeast(1f))
-    val maxH = minOf(sh - 20f, 170f, maxHByCircle).dp
+    val diameter = minOf(sw, sh)
+    val box = io.github.xhr666.wristchat.ui.common.RoundInsets.dialogBox(
+        diameter, minOf(sh - 28f, 168f), minOf(sw * 0.86f, 176f),
+    )
+    val maxW = box.first
+    val maxH = box.second.dp
     // 改用系统 Dialog 窗口承载:自绘全屏覆盖层在部分手表上不显示/被页面布局影响;
     // 系统窗口天然置顶、自带遮罩(点击外部关闭),不再需要自绘 mask。
     val scroll = rememberScrollState()
@@ -69,7 +66,6 @@ fun CompactDialog(
         DisposableEffect(composeView) {
             val window = (composeView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             val previous = window?.callback
-            var lastStepAt = 0L
             if (window != null && previous != null) {
                 window.callback = object : android.view.Window.Callback by previous {
                     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
@@ -79,14 +75,10 @@ fun CompactDialog(
                                 val axis = mapped.getAxisValue(android.view.MotionEvent.AXIS_SCROLL)
                                 val v = if (kotlin.math.abs(axis) > 0.001f) axis
                                 else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
+                                val factor = android.view.ViewConfiguration.get(composeView.context).scaledVerticalScrollFactor
                                 if (kotlin.math.abs(v) > 0.001f) {
-                                    val now = android.os.SystemClock.uptimeMillis()
-                                    val step = CrownStep.dialogScrollPx(v, now, lastStepAt)
-                                    if (step != null) {
-                                        lastStepAt = step.second
-                                        val px = step.first.toFloat()
-                                        scope.launch { scroll.scrollBy(px) }
-                                    }
+                                    val px = CrownStep.dialogDelta(v, factor)
+                                    if (px != 0f) scope.launch { scroll.scrollBy(px) }
                                     return true
                                 }
                             }
@@ -116,7 +108,7 @@ fun CompactDialog(
                 shape = RoundedCornerShape(22.dp),
                 color = c.surface,
                 shadowElevation = 0.dp,
-                modifier = Modifier.widthIn(min = 150.dp, max = maxW.dp),
+                modifier = Modifier.widthIn(min = minOf(150f, maxW).dp, max = maxW.dp),
             ) {
                 Box {
                 Column(
