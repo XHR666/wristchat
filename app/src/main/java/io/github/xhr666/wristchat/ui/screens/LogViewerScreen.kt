@@ -41,12 +41,12 @@ fun LogViewerScreen(title: String, load: suspend () -> String, onBack: () -> Uni
                 val entries = remember(t) { splitLogEntries(t) }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     contentPadding = PaddingValues(top = 4.dp, bottom = LocalRoundBottom.current),
                 ) {
                     items(entries.size) { i ->
                         val e = entries[i]
-                        Column(Modifier.roundEnds().fillMaxWidth().padding(bottom = 8.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                             Text(e.first(), color = c.accent, fontSize = 11.sp,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                 lineHeight = 14.sp)

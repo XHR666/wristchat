@@ -148,27 +148,6 @@ fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
 }
 
 @Composable
-fun Modifier.roundEnds(): Modifier {
-    val density = LocalDensity.current
-    val cfg = LocalConfiguration.current
-    val screenPx = with(density) { minOf(cfg.screenWidthDp, cfg.screenHeightDp).dp.toPx() }
-    var pad by remember { mutableStateOf(2.dp) }
-    val minContent = 96.dp
-    val screenDp = with(density) { screenPx.toDp() }
-    val maxPad = ((screenDp - minContent) / 2).coerceAtLeast(2.dp)
-    return this
-        .onGloballyPositioned { coords ->
-            val top = coords.positionInRoot().y
-            val bottom = top + coords.size.height
-            val inset = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(screenPx, top, bottom)
-            val bucket = with(density) { (kotlin.math.round(inset / density.density / 4f) * 4f).dp } + 2.dp
-            val next = bucket.coerceIn(2.dp, maxPad)
-            if (next != pad) pad = next
-        }
-        .padding(horizontal = pad)
-}
-
-@Composable
 fun Modifier.centerFocus(maxShrink: Float = 0.14f, maxDim: Float = 0.45f): Modifier {
     val scale = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     val alpha = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
@@ -441,7 +420,6 @@ fun WCard(title: String, value: String = "", modifier: Modifier = Modifier,
     val c = LocalWrist.current
     val shape = RoundedCornerShape(16.dp)
     var m = modifier
-        .roundEnds()
         .centerFocus()
         .fillMaxWidth()
         .padding(vertical = 4.dp)

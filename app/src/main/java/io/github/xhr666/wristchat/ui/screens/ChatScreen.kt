@@ -168,7 +168,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 6.dp, bottom = LocalRoundBottom.current),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = LocalRoundBottom.current),
             ) {
                 itemsIndexed(messages.asReversed(), key = { _, m -> "${m.role}-${m.ts}" }) { _, m ->
                     MessageItem(
@@ -251,7 +251,6 @@ fun MessageItem(
     Column(
         Modifier
             .fillMaxWidth()
-            .roundEnds()
             .padding(vertical = 3.dp),
         // 左右互换:开启后用户消息在左、智能体在右
         horizontalAlignment = if (isUser != settings.messageSwap) Alignment.End else Alignment.Start,

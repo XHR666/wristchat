@@ -47,7 +47,9 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 20.dp),
                 contentPadding = PaddingValues(
                     top = LocalListCenterPad.current,
                     bottom = LocalListBottomPad.current),
