@@ -63,9 +63,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _sessionWarn.postValue(SessionAccounts.shouldWarn(occupied) && !settings.storageWarnDismissed)
         val memBytes = memoryStore.sizeBytes()
         val skillBytes = skillStore.totalSizeBytes()
-        val webCache = webViewCacheSize()
+        val tempCache = legacyTempCacheSize()
         _sessionsSize.postValue(human(sesBytes))
-        _cacheInfo.postValue("临时缓存:${human(webCache)} · 会话:${human(sesBytes)} · 记忆:${human(memBytes)} · 技能:${human(skillBytes)}")
+        _cacheInfo.postValue("临时缓存:${human(tempCache)} · 会话:${human(sesBytes)} · 记忆:${human(memBytes)} · 技能:${human(skillBytes)}")
     }
 
     private fun attachmentBytes(): Long {
@@ -74,7 +74,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
 
-    private fun webViewCacheSize(): Long {
+    private fun legacyTempCacheSize(): Long {
         val app = getApplication<Application>()
         val dirs = listOf(
             File(app.cacheDir, "WebView"),
@@ -86,7 +86,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun clearCache(): Long {
         val app = getApplication<Application>()
         var freed = 0L
-        // 只清 WebView/临时缓存:绝不碰
+        // 只清旧版残留临时缓存:绝不碰
         //   filesDir  → 日志(crash/anr/app)、会话、记忆、技能、图片附件
         //   cacheDir/updates → 已下载的更新安装包
         listOf(File(app.cacheDir, "WebView"), File(app.cacheDir, "http_cache"), File(app.cacheDir, "katex_tmp"))

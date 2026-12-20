@@ -184,9 +184,7 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                     "anr" -> { { app.anrLogText() } }
                     "sess" -> { { sessionSelfCheck(app) } }
                     else -> { {
-                        io.github.xhr666.wristchat.data.AppLog.read().lineSequence()
-                            .filter { line -> !line.contains("katex") && !line.contains("marked.min.js") }
-                            .joinToString("\n").ifBlank { "(空)" }
+                        io.github.xhr666.wristchat.data.AppLog.read().ifBlank { "(空)" }
                     } }
                 },
                 onBack = { logPage = null },
@@ -678,7 +676,13 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                 try {
                     val r = repo.check()
                     s.lastUpdateCheck = System.currentTimeMillis()
-                    io.github.xhr666.wristchat.data.AppLog.i("upd", "check=$r")
+                    val logTag = when (r) {
+                        is UpdateResult.Found -> "found ${r.info.tagName}"
+                        is UpdateResult.UpToDate -> "up-to-date"
+                        is UpdateResult.NoApk -> "no-apk ${r.latest}"
+                        is UpdateResult.Error -> "error ${r.message}"
+                    }
+                    io.github.xhr666.wristchat.data.AppLog.i("upd", "check=$logTag")
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         when (r) {
                             is UpdateResult.Found -> {

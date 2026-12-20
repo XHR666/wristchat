@@ -63,25 +63,9 @@ class SyncServer(
     private fun handle(socket: Socket) {
         try {
             socket.soTimeout = 20000
-            val input = socket.getInputStream().bufferedReader()
-            val requestLine = input.readLine() ?: return
-            val parts = requestLine.split(" ")
-            if (parts.size < 2) return
-            val path = parts[1]
-            var contentLength = 0
-            while (true) {
-                val line = input.readLine() ?: break
-                if (line.isBlank()) break
-                if (line.startsWith("Content-Length:", true)) {
-                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
-                }
-            }
-            val safeLen = if (contentLength in 1..1_048_576) contentLength else 0
-            val body = if (safeLen > 0) {
-                val buf = CharArray(safeLen); var off = 0
-                while (off < safeLen) { val n = input.read(buf, off, safeLen - off); if (n < 0) break; off += n }
-                String(buf, 0, off)
-            } else ""
+            val req = readHttpRequest(socket.getInputStream()) ?: return
+            val path = req.first
+            val body = req.second
 
             val response = when {
                 path.startsWith("/api/config") -> handleConfig(path)
@@ -108,6 +92,7 @@ class SyncServer(
     private var pinFails = 0
     private var pinLockedUntil = 0L
 
+    @Synchronized
     private fun checkPin(path: String): Boolean {
         val now = System.currentTimeMillis()
         if (now < pinLockedUntil) return false
@@ -174,6 +159,46 @@ class SyncServer(
     }
 
     companion object {
+        /** 按 HTTP 原始字节解析请求行、头部与 UTF-8 请求体，避免把 Content-Length 字节数当字符数读导致中文请求超时。 */
+        fun readHttpRequest(stream: java.io.InputStream): Pair<String, String>? {
+            val requestLine = readAsciiLine(stream) ?: return null
+            val parts = requestLine.split(" ")
+            if (parts.size < 2) return null
+            val path = parts[1]
+            var contentLength = 0
+            while (true) {
+                val line = readAsciiLine(stream) ?: break
+                if (line.isEmpty()) break
+                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                }
+            }
+            val safeLen = if (contentLength in 1..1_048_576) contentLength else 0
+            val body = if (safeLen > 0) {
+                val buf = ByteArray(safeLen)
+                var off = 0
+                while (off < safeLen) {
+                    val n = stream.read(buf, off, safeLen - off)
+                    if (n < 0) break
+                    off += n
+                }
+                String(buf, 0, off, Charsets.UTF_8)
+            } else ""
+            return path to body
+        }
+
+        private fun readAsciiLine(stream: java.io.InputStream): String? {
+            val out = java.io.ByteArrayOutputStream(64)
+            var b = stream.read()
+            if (b < 0) return null
+            while (b >= 0) {
+                if (b == '\n'.code) break
+                if (b != '\r'.code) out.write(b)
+                b = stream.read()
+            }
+            return String(out.toByteArray(), Charsets.ISO_8859_1)
+        }
+
         private val PAGE_HTML = """
 <!DOCTYPE html>
 <html lang="zh"><head><meta charset="utf-8">

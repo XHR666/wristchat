@@ -23,8 +23,8 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * 工程判据(R1:每条都能失败;R5:双向断言)。
- * 跑法: `./check.sh` 或 `./gradlew :app:testDebugUnitTest`
+ * 单元测试套件（每条用例均含双向断言且改坏实现必红）。
+ * 跑法: `./check.sh --offline`
  */
 class EngineeringRulesTest {
 
@@ -809,5 +809,224 @@ class EngineeringRulesTest {
         assertTrue("顶边留白应明显大于 0,实际 $atTop", atTop > 20f)
         assertTrue("圆心留白应接近 0,实际 $atCenter", atCenter < 1f)
         assertTrue(atTop > atCenter)
+    }
+
+    // ---------- 行内 LaTeX / Markdown 混排 / 中文混合方框 / 滑动防翻页 / 同步与脱敏 ----------
+
+    @Test fun `L12 短公式与前后文字同行合并，超宽公式单独成块`() {
+        val doc = io.github.xhr666.wristchat.data.RichDoc.parse("当 ${'$'}x > 0${'$'} 时，有 ${'$'}f(x)=x^2${'$'} 成立")
+        val inlineBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc.nodes, 300) { 80 }
+        assertEquals("短公式应与前后文字留在同一段里", 1, inlineBlocks.size)
+        val para = inlineBlocks[0] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph
+        assertEquals(listOf("x > 0", "f(x)=x^2"), para.inlineFormulas.map { it.body })
+        assertTrue(para.markdown.contains("当 "))
+        assertTrue(para.markdown.contains(" 时，有 "))
+        assertTrue(para.markdown.contains(" 成立"))
+        para.inlineFormulas.forEach { slot ->
+            assertTrue("占位符缺失", para.markdown.contains(slot.placeholder))
+            assertFalse("占位符不能含 Markdown 特殊字符", slot.placeholder.any { it in "*_\\[]$`<>~#" })
+        }
+
+        val mixedBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc.nodes, 300) { body ->
+            if (body.contains("f(x)")) 360 else 80
+        }
+        assertEquals("超宽公式必须拆成独立块", 3, mixedBlocks.size)
+        assertTrue(mixedBlocks[0] is io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph)
+        val wide = mixedBlocks[1] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.WideMath
+        assertEquals("f(x)=x^2", wide.body)
+        val tail = mixedBlocks[2] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph
+        assertTrue(tail.markdown.contains("成立"))
+
+        val inlineDisplay = io.github.xhr666.wristchat.data.RichDoc.parse("答案是 \\[x=1\\] 完毕")
+        val singleRow = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(inlineDisplay.nodes, 300) { 60 }
+        assertEquals("同行短公式应允许后接文字", 1, singleRow.size)
+        val rowPara = singleRow[0] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph
+        assertEquals(listOf("x=1"), rowPara.inlineFormulas.map { it.body })
+        assertTrue(rowPara.markdown.contains("完毕"))
+
+        val ownLine = io.github.xhr666.wristchat.data.RichDoc.parse("前\n${'$'}${'$'}x^2${'$'}${'$'}\n后")
+        val split = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(ownLine.nodes, 300) { 60 }
+        assertTrue("独立行块级公式保持独立块", split.any { it is io.github.xhr666.wristchat.data.RichDoc.RenderBlock.WideMath && it.body == "x^2" })
+    }
+
+    @Test fun `L13 Markdown 穿插 LaTeX 不丢失公式也不撕碎格式`() {
+        // 1. 粗体/标题/引用/列表包裹行内公式
+        val boldDoc = io.github.xhr666.wristchat.data.RichDoc.parse("**重要：当 ${'$'}x^2${'$'} 大于零时**结论成立")
+        val boldBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(boldDoc.nodes, 300) { 60 }
+        assertEquals(1, boldBlocks.size)
+        val bp = boldBlocks[0] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph
+        assertEquals(listOf("x^2"), bp.inlineFormulas.map { it.body })
+        assertTrue("粗体边界必须保持完整", bp.markdown.startsWith("**重要：当 ") && bp.markdown.contains(" 大于零时**结论成立"))
+
+        val mdMix = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "### 标题 ${'$'}E=mc^2${'$'}\n> 引用 ${'$'}a+b${'$'} 结论\n- 列表 ${'$'}\\frac{1}{2}${'$'} 结束")
+        val mixBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(mdMix.nodes, 300) { 60 }
+        assertEquals(1, mixBlocks.size)
+        val mp = mixBlocks[0] as io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph
+        assertEquals(listOf("E=mc^2", "a+b", "\\frac{1}{2}"), mp.inlineFormulas.map { it.body })
+        assertTrue(mp.markdown.contains("### 标题 "))
+        assertTrue(mp.markdown.contains("> 引用 "))
+        assertTrue(mp.markdown.contains("- 列表 "))
+
+        // 2. 分隔线 ***、金额 $5、转义 \$10 不得截断后续公式
+        val afterHr = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "单价 ${'$'}5 和 \\${'$'}10\n\n***\n\n公式 ${'$'}x^2 + 1${'$'} 完成")
+        assertEquals("", afterHr.pending)
+        val hrBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(afterHr.nodes, 300) { 60 }
+        val allBodies = hrBlocks.flatMap { b ->
+            when (b) {
+                is io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph -> b.inlineFormulas.map { it.body }
+                is io.github.xhr666.wristchat.data.RichDoc.RenderBlock.WideMath -> listOf(b.body)
+                else -> emptyList()
+            }
+        }
+        assertTrue("分隔线与金额后的公式不能丢失: $allBodies", allBodies.contains("x^2 + 1"))
+        assertFalse("金额不能误抽成公式: $allBodies", allBodies.any { it.contains("5") })
+
+        // 3. StreamRender 不被 *** 或转义 \$ 卡死
+        val sHr = StreamRender.split("上文\n***\n下文 ${'$'}x^2${'$'}")
+        assertEquals("", sHr.pending)
+        val sEsc = StreamRender.split("价格 \\${'$'}5 和 ${'$'}x^2${'$'}")
+        assertEquals("", sEsc.pending)
+
+        // 4. 非 LaTeX 代码块与行内代码内的 $ 保持原样且不吞掉后续公式
+        val codeDoc = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "```python\ns = \"${'$'}x\"\n```\n行内 `echo ${'$'}HOME` 和公式 ${'$'}y^2${'$'}")
+        val codeBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(codeDoc.nodes, 300) { 60 }
+        val codePara = codeBlocks.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph>().single()
+        assertTrue("代码围栏应保留", codePara.markdown.contains("```python"))
+        assertTrue("行内代码应保留", codePara.markdown.contains("`echo ${'$'}HOME`"))
+        assertEquals(listOf("y^2"), codePara.inlineFormulas.map { it.body })
+
+        // 5. 表格单元格内的 $|x|$ 不能被竖线劈碎
+        val absTable = io.github.xhr666.wristchat.data.MdTables.parse("| 函数 | 定义 |\n| --- | --- |\n| 绝对值 | ${'$'}|x|${'$'} |")
+        assertNotNull(absTable)
+        assertEquals(2, absTable!!.rows[0].size)
+        assertEquals("${'$'}|x|${'$'}", absTable.rows[0][1])
+
+        // 6. visibleSpaces 不能破坏上下标和 \left 语法
+        val spPow = io.github.xhr666.wristchat.data.LatexBodies.visibleSpaces("x ^ 2")
+        assertFalse("上标后不能插强制空格: $spPow", spPow.contains("^\\ "))
+        val spLeft = io.github.xhr666.wristchat.data.LatexBodies.visibleSpaces("\\left ( x \\right )")
+        assertFalse("\\left 后不能插强制空格: $spLeft", spLeft.contains("\\left\\ "))
+    }
+
+    @Test fun `L14 中文方框混合 Markdown 与 LaTeX 完整提取并渲染`() {
+        // 1. 多层花括号嵌套 + 中文 + 分式根号
+        val deep = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "答案：\\boxed{\\text{解：} x = \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}}")
+        val deepBox = deep.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull("多层嵌套中文方框必须识别为 Box", deepBox)
+        assertTrue("中文内容不能丢: ${deepBox!!.content}", deepBox.content.contains("解："))
+        assertTrue("分式与根号不能被删掉: ${deepBox.content}", deepBox.content.contains("\\frac") && deepBox.content.contains("\\sqrt"))
+        val deepInner = io.github.xhr666.wristchat.data.RichDoc.parse(deepBox.content)
+        val deepBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(deepInner.nodes, 300) { 80 }
+        val deepPara = deepBlocks.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph>().single()
+        assertTrue(deepPara.markdown.contains("解："))
+        assertTrue("方框内公式应可抽取渲染", deepPara.inlineFormulas.any { it.body.contains("\\frac") })
+
+        // 2. 方框同时含中文 + Markdown 粗体 + 行内 LaTeX
+        val mixed = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "\\boxed{**结论**：当 ${'$'}x > 0${'$'} 时，${'$'}\\frac{1}{x} > 0${'$'}}")
+        val mixedBox = mixed.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull("中文+Markdown+LaTeX 方框必须识别为 Box", mixedBox)
+        val mixedInner = io.github.xhr666.wristchat.data.RichDoc.parse(mixedBox!!.content)
+        val mixedBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(mixedInner.nodes, 300) { 60 }
+        val mixedPara = mixedBlocks.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph>().single()
+        assertTrue("Markdown 粗体应保留: ${mixedPara.markdown}", mixedPara.markdown.contains("**结论**"))
+        assertEquals(listOf("x > 0", "\\frac{1}{x} > 0"), mixedPara.inlineFormulas.map { it.body })
+
+        // 3. 数学分隔符包裹的方框含 Markdown 与裸 LaTeX
+        val mathBox = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "${'$'}${'$'}\\boxed{**结论**：x = \\frac{1}{2}}${'$'}${'$'}")
+        val mb = mathBox.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull("$$\\boxed{}$$ 含中文 Markdown+LaTeX 必须识别为 Box", mb)
+        assertTrue(mb!!.content.contains("**结论**"))
+        val mbInner = io.github.xhr666.wristchat.data.RichDoc.parse(mb.content)
+        val mbMath = mbInner.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Math>()
+        assertTrue("裸 LaTeX 应转成可渲染公式: ${mb.content}", mbMath.any { it.body.contains("\\frac{1}{2}") })
+
+        // 4. \textbf + 裸 LaTeX 方框
+        val tbBox = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "${'$'}${'$'}\\boxed{\\textbf{答案：} E = mc^2}${'$'}${'$'}")
+        val tb = tbBox.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull(tb)
+        assertTrue("textbf 应转为 Markdown 粗体: ${tb!!.content}", tb.content.contains("**答案：**"))
+        assertTrue(tb.content.contains("E = mc^2"))
+
+        // 5. tcolorbox 与 fcolorbox 环境含中文、Markdown 和 LaTeX
+        val tcb = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "\\begin{tcolorbox}[title=核心定理]\n**勾股定理**：${'$'}a^2+b^2=c^2${'$'}\n\\end{tcolorbox}")
+        val tcbBox = tcb.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull("tcolorbox 应识别为 Box", tcbBox)
+        assertEquals("核心定理", tcbBox!!.title)
+        assertTrue(tcbBox.content.contains("**勾股定理**"))
+        assertTrue(tcbBox.content.contains("a^2+b^2=c^2"))
+
+        val fcb = io.github.xhr666.wristchat.data.RichDoc.parse(
+            "\\fcolorbox{red}{white}{**注意**：${'$'}x = \\frac{1}{2}${'$'}}")
+        val fcbBox = fcb.nodes.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.Node.Box>().singleOrNull()
+        assertNotNull("fcolorbox 应识别为 Box", fcbBox)
+        assertTrue(fcbBox!!.content.contains("**注意**"))
+        assertTrue(fcbBox.content.contains("\\frac{1}{2}"))
+
+        // 6. 纯公式方框仍走数学节点
+        val pureBox = io.github.xhr666.wristchat.data.RichDoc.parse("${'$'}${'$'}\\boxed{E = mc^2}${'$'}${'$'}")
+        assertTrue("纯数学方框不应误转文字框", pureBox.nodes.none { it is io.github.xhr666.wristchat.data.RichDoc.Node.Box })
+        assertTrue(pureBox.nodes.any { it is io.github.xhr666.wristchat.data.RichDoc.Node.Math && it.body.contains("E = mc^2") })
+
+        // 7. 普通公式中顶层 \text{中文} 不被丢弃
+        val cnMath = io.github.xhr666.wristchat.data.RichDoc.parse("${'$'}${'$'}\\text{动能} = \\frac{1}{2}mv^2${'$'}${'$'}")
+        val cnBlocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(cnMath.nodes, 300) { 80 }
+        val cnPara = cnBlocks.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph>().singleOrNull()
+        assertNotNull("顶层中文+公式应合并为可读段落", cnPara)
+        assertTrue("中文标签不能消失: ${cnPara!!.markdown}", cnPara.markdown.contains("动能"))
+        assertTrue("公式部分应保留", cnPara.inlineFormulas.any { it.body.contains("\\frac{1}{2}mv^2") })
+    }
+
+    @Test fun `G3 滑动长公式未到两端时禁止穿透触发左右翻页`() {
+        val g = io.github.xhr666.wristchat.ui.HorizontalScrollGate
+        // 不可滚动内容:不拦截翻页
+        assertEquals(0f, g.consumePostScroll(0, 0, downAtLeft = true, downAtRight = true, movedInside = false, availableX = 30f), 0.001f)
+        assertEquals(0f, g.consumePostScroll(0, 0, downAtLeft = true, downAtRight = true, movedInside = false, availableX = -30f), 0.001f)
+
+        // 手指落在中间:两个方向残余滚动与惯性全部吃掉,不允许翻页
+        assertEquals(30f, g.consumePostScroll(0, 200, downAtLeft = false, downAtRight = false, movedInside = true, availableX = 30f), 0.001f)
+        assertEquals(-30f, g.consumePostScroll(200, 200, downAtLeft = false, downAtRight = false, movedInside = true, availableX = -30f), 0.001f)
+        assertEquals(500f, g.consumePostFling(0, 200, downAtLeft = false, downAtRight = false, movedInside = true, availableVx = 500f), 0.001f)
+        assertEquals(-500f, g.consumePostFling(200, 200, downAtLeft = false, downAtRight = false, movedInside = true, availableVx = -500f), 0.001f)
+
+        // 起手就在左端:向右拉(availableX > 0)放行翻页;向左拉到右端残余仍拦截
+        assertEquals(0f, g.consumePostScroll(0, 200, downAtLeft = true, downAtRight = false, movedInside = false, availableX = 25f), 0.001f)
+        assertEquals(0f, g.consumePostFling(0, 200, downAtLeft = true, downAtRight = false, movedInside = false, availableVx = 300f), 0.001f)
+        assertEquals(-25f, g.consumePostScroll(200, 200, downAtLeft = true, downAtRight = false, movedInside = true, availableX = -25f), 0.001f)
+        // 同一次手势先往里滑过再退回左端:仍拦截,防误触翻页
+        assertEquals(20f, g.consumePostScroll(0, 200, downAtLeft = true, downAtRight = false, movedInside = true, availableX = 20f), 0.001f)
+
+        // 起手就在右端:向左拉(availableX < 0)放行翻页;向右拉到左端残余仍拦截
+        assertEquals(0f, g.consumePostScroll(200, 200, downAtLeft = false, downAtRight = true, movedInside = false, availableX = -25f), 0.001f)
+        assertEquals(0f, g.consumePostFling(200, 200, downAtLeft = false, downAtRight = true, movedInside = false, availableVx = -300f), 0.001f)
+        assertEquals(25f, g.consumePostScroll(0, 200, downAtLeft = false, downAtRight = true, movedInside = true, availableX = 25f), 0.001f)
+    }
+
+    @Test fun `S8 手机同步按字节读 UTF8 请求体，日志脱敏密钥与 PIN`() {
+        val json = """{"customPrompt":"自定义提示词：你好世界","model":"deepseek-flash"}"""
+        val bytes = json.toByteArray(Charsets.UTF_8)
+        assertTrue("中文 UTF-8 字节数必须大于字符数", bytes.size > json.length)
+        val rawReq = ("POST /api/save?pin=1234 HTTP/1.1\r\nContent-Length: ${bytes.size}\r\n\r\n").toByteArray(Charsets.ISO_8859_1) + bytes
+        val parsed = io.github.xhr666.wristchat.data.SyncServer.readHttpRequest(java.io.ByteArrayInputStream(rawReq))
+        assertNotNull(parsed)
+        assertEquals("/api/save?pin=1234", parsed!!.first)
+        assertEquals(json, parsed.second)
+
+        val fakeKey = "sk-" + "1234567890"
+        val masked = io.github.xhr666.wristchat.data.AppLog.sanitize(
+            "GET /api/config?pin=4829&x=1 Authorization: Bearer secret_tok_99 key=$fakeKey")
+        assertFalse("PIN 不能留在日志: $masked", masked.contains("4829"))
+        assertFalse("Bearer token 不能留在日志: $masked", masked.contains("secret_tok_99"))
+        assertFalse("API key 不能留在日志: $masked", masked.contains(fakeKey))
+        assertTrue(masked.contains("pin=***"))
+        assertTrue(masked.contains("Bearer ***"))
+        assertTrue(masked.contains("sk-***"))
     }
 }

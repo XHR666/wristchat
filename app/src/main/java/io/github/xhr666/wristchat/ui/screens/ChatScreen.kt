@@ -47,8 +47,8 @@ import androidx.compose.ui.text.font.FontFamily
 import io.github.xhr666.wristchat.data.FormulaText
 import io.github.xhr666.wristchat.data.MdTables
 import io.github.xhr666.wristchat.data.MessageStamp
+import io.github.xhr666.wristchat.data.RichDoc
 import io.github.xhr666.wristchat.ui.ChatFont
-import io.github.xhr666.wristchat.data.LatexBodies
 import io.github.xhr666.wristchat.data.Session
 import io.github.xhr666.wristchat.data.SettingsStore
 import io.github.xhr666.wristchat.ui.*
@@ -101,11 +101,12 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
             else if (!listState.isScrollInProgress) stickToEnd = true
         }
     }
-    LaunchedEffect(sessionId) {
-        kotlinx.coroutines.delay(4000)
+    LaunchedEffect(sessionId, currentPage) {
+        if (currentPage != 1) return@LaunchedEffect
+        kotlinx.coroutines.delay(3000)
         while (true) {
             vm.catchUpFromDisk()
-            kotlinx.coroutines.delay(2000)
+            kotlinx.coroutines.delay(3000)
         }
     }
     val tailMark = messages.lastOrNull()?.let { it.content.length + it.reasoning.length } ?: 0
@@ -475,16 +476,16 @@ private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont
 }
 
 @Composable
-private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String, depth: Int = 0) {
     val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
-        LaidText(text, color, markwon, settings, raw)
+        LaidText(text, color, markwon, settings, raw, depth)
         return
     }
     Column(Modifier.fillMaxWidth()) {
         parts.forEach { seg ->
             when (seg) {
-                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw)
+                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw, depth)
                 is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, latex = true)
             }
         }
@@ -492,22 +493,68 @@ private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: S
 }
 
 @Composable
-private fun LaidText(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+private fun LaidText(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String, depth: Int = 0) {
     val c = LocalWrist.current
-    val laid = remember(text) { LatexBodies.layout(text) }
-    if (laid.blocks.isEmpty() && laid.pending.isEmpty()) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val doc = remember(text) { RichDoc.parse(text, streaming = false) }
+    if (doc.nodes.isEmpty() && doc.pending.isEmpty()) {
         if (text.isNotBlank()) Text(text, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
         return
     }
-    Column(Modifier.fillMaxWidth()) {
-        laid.blocks.forEach { block ->
-            when (block) {
-                is LatexBodies.Block.Md -> MdBlock(block.text, color, markwon, settings, raw)
-                is LatexBodies.Block.Math -> MathBlock(block.body, color)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val availPx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(1)
+        val inlineMaxPx = (availPx * 92 / 100).coerceAtLeast(1)
+        val inlineTextPx = with(density) { 14.sp.toPx() }
+        val blocks = remember(doc, color, inlineTextPx, inlineMaxPx) {
+            RichDoc.layoutForWidth(doc.nodes, inlineMaxPx) { body ->
+                RichText.image(ctx, body, color, inlineTextPx)?.width
             }
         }
-        if (laid.pending.isNotEmpty()) {
-            Text(laid.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
+        Column(Modifier.fillMaxWidth()) {
+            blocks.forEach { block ->
+                when (block) {
+                    is RichDoc.RenderBlock.Paragraph -> RichParagraphBlock(block, color, markwon, settings, raw, inlineTextPx)
+                    is RichDoc.RenderBlock.WideMath -> MathBlock(block.body, color)
+                    is RichDoc.RenderBlock.Box -> RichBoxBlock(block.title, block.content, color, markwon, settings, depth)
+                }
+            }
+            if (doc.pending.isNotEmpty()) {
+                Text(doc.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RichBoxBlock(
+    title: String,
+    content: String,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    depth: Int,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .border(1.dp, Color(color).copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        if (title.isNotBlank()) {
+            Text(
+                title,
+                color = Color(color),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 3.dp),
+            )
+        }
+        if (depth < 2) {
+            DocumentBody(content, color, markwon, settings, content, depth = depth + 1)
+        } else {
+            MdBlock(content, color, markwon, settings, content)
         }
     }
 }
@@ -535,7 +582,14 @@ private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: 
         val texts = listOf(table.header.getOrElse(col) { "" }) + table.rows.map { it.getOrElse(col) { "" } }
         (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 220).dp
     }
-    Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+    val scrollState = rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .horizontalPagerGate(scrollState)
+            .horizontalScroll(scrollState)
+            .padding(vertical = 4.dp),
+    ) {
         TableRow(table.header, widths, c.border, markwon, settings, color, latex)
         table.rows.forEach { row ->
             TableRow(row, widths, c.border, markwon, settings, color, latex)
@@ -569,8 +623,29 @@ private fun TableRow(
 }
 
 @Composable
+private fun RichParagraphBlock(
+    paragraph: RichDoc.RenderBlock.Paragraph,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    raw: String,
+    textPx: Float,
+) {
+    val ctx = LocalContext.current
+    val spanned = remember(paragraph, color, textPx, markwon) {
+        RichText.renderParagraph(ctx, markwon, paragraph, color, textPx)
+    }
+    SpannedTextBlock(spanned, color, settings, raw)
+}
+
+@Composable
 private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
     val spanned = remember(text, markwon) { markwon.toMarkdown(text) }
+    SpannedTextBlock(spanned, color, settings, raw)
+}
+
+@Composable
+private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: SettingsStore, raw: String) {
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { ctx2 ->
@@ -594,6 +669,11 @@ private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: Settin
             tv.setHorizontallyScrolling(!settings.codeWrap)
             tv.setTextColor(color)
             tv.typeface = chatTypeface(settings.chatFont)
+            tv.textAlignment = when (settings.textAlignMode) {
+                "center" -> android.view.View.TEXT_ALIGNMENT_CENTER
+                "right" -> android.view.View.TEXT_ALIGNMENT_VIEW_END
+                else -> android.view.View.TEXT_ALIGNMENT_VIEW_START
+            }
             if (tv.tag !== spanned) {
                 tv.tag = spanned
                 tv.text = spanned
@@ -606,14 +686,21 @@ private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: Settin
 private fun MathBlock(body: String, color: Int) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val textPx = with(density) { 16.sp.toPx() }
+    val textPx = with(density) { 15.sp.toPx() }
     val bmp = remember(body, color, textPx) { RichText.image(ctx, body, color, textPx) }
     if (bmp == null) {
         val fallback = FormulaText.fallback(body)
         if (fallback.isNotEmpty()) Text(fallback, color = Color(color), fontSize = 14.sp, lineHeight = 18.sp)
         return
     }
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+    val scrollState = rememberScrollState()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .horizontalPagerGate(scrollState)
+            .horizontalScroll(scrollState)
+            .padding(vertical = 2.dp),
+    ) {
         Image(
             bitmap = bmp.asImageBitmap(),
             contentDescription = "公式",
@@ -626,9 +713,8 @@ private fun Color.toArgbCompat(): Int = android.graphics.Color.argb(
     (alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
 
 /**
- * 全屏输入页:改用 View 体系的原生 EditText(AndroidView)。
- * 参考应用(词典 / Via / QQ)的输入法表现正常,因为它们用的是 View 的 EditText,
- * 而 Compose 的 TextField 在这台表的输入法上会出现"删除后候选/预览不同步"的问题。
+ * 全屏输入页:使用 View 体系的原生 EditText(AndroidView)。
+ * 相比 Compose TextField，原生 EditText 在部分手表系统输入法上的删除同步与候选词联动更稳定。
  * 同时支持:实时保存草稿、系统剪贴板粘贴、图片附件。
  */
 @Composable

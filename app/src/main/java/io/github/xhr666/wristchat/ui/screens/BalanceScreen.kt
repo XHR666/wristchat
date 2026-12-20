@@ -28,18 +28,21 @@ fun BalanceScreen(settings: SettingsStore) {
     val ui by vm.ui.observeAsState()
     val updated by vm.updatedAt.observeAsState("")
     val updatedMillis by vm.updatedAtMillis.observeAsState(0L)
-    // 实时读秒:每秒刷新一次"更新于 N 秒前"
+    // 仅在停留在余额页时按秒刷新"更新于 N 秒前"，不在后台邻页空转耗电
     var tick by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) { kotlinx.coroutines.delay(1000); tick = System.currentTimeMillis() }
-    }
     val listState = rememberLazyListState()
     val c = LocalWrist.current
 
-    // 每次真正进入余额页都刷新(M15:以页码为 key,而非 Boolean)
+    // 每次真正进入余额页都刷新(以页码为 key,而非 Boolean)
     val page = LocalCurrentPage.current
     LaunchedEffect(page) {
-        if (page == 2) vm.refresh()
+        if (page == 2) {
+            vm.refresh()
+            while (true) {
+                tick = System.currentTimeMillis()
+                kotlinx.coroutines.delay(1000)
+            }
+        }
     }
 
     settings.rev   // 订阅设置变化,服务商/模型切换后立即刷新本页文案

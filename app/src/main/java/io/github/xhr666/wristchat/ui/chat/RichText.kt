@@ -1,95 +1,91 @@
 package io.github.xhr666.wristchat.ui.chat
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.text.SpannableStringBuilder
-import android.text.method.LinkMovementMethod
+import android.text.Spanned
 import android.text.style.ImageSpan
 import android.util.LruCache
-import android.widget.TextView
-import io.github.xhr666.wristchat.data.FormulaText
 import io.github.xhr666.wristchat.data.LatexBodies
-import io.github.xhr666.wristchat.data.StreamRender
+import io.github.xhr666.wristchat.data.RichDoc
 import io.noties.markwon.Markwon
 import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
 
 /**
- * 气泡文字:Markwon 排 Markdown,JLatexMath 把闭合公式画成图嵌进去。
- * 流式输出时未闭合的符号留在末尾,原样显示。
+ * 气泡富文本：Markwon 排 Markdown，JLatexMath / 矢量画布把公式与图形画成位图。
+ * 不超出气泡宽度的公式以 ImageSpan 嵌在段落内与文字同行显示，超宽公式单独成横向滚动行。
  */
 object RichText {
-    private val images = LruCache<String, JLatexMathDrawable>(24)
+    private val images = LruCache<String, JLatexMathDrawable>(32)
+    private val bitmaps = LruCache<String, Bitmap>(48)
     @Volatile private var inited = false
 
-    fun bind(tv: TextView, markwon: Markwon, source: String, color: Int) {
-        val text = LatexBodies.forDisplay(source)
-        val parts = StreamRender.split(text)
-        val spanned = SpannableStringBuilder()
-        for (seg in segments(parts.ready)) {
-            when (seg) {
-                is Seg.Md -> if (seg.text.isNotEmpty()) spanned.append(markwon.toMarkdown(seg.text))
-                is Seg.Math -> appendFormula(tv, spanned, seg.body, color)
+    /** 渲染含行内公式占位符的 Markdown 段落。占位符会被替换为居中的公式 ImageSpan。 */
+    fun renderParagraph(
+        ctx: Context,
+        markwon: Markwon,
+        paragraph: RichDoc.RenderBlock.Paragraph,
+        color: Int,
+        textSizePx: Float,
+    ): CharSequence {
+        val md = markwon.toMarkdown(paragraph.markdown)
+        if (paragraph.inlineFormulas.isEmpty()) return md
+        val sb = SpannableStringBuilder(md)
+        val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BASELINE
+        for (slot in paragraph.inlineFormulas) {
+            var pos = sb.indexOf(slot.placeholder)
+            while (pos >= 0) {
+                val bmp = image(ctx, slot.body, color, textSizePx)
+                if (bmp != null) {
+                    val drawable = BitmapDrawable(ctx.resources, bmp)
+                    drawable.setBounds(0, 0, bmp.width, bmp.height)
+                    sb.replace(pos, pos + slot.placeholder.length, "\uFFFC")
+                    sb.setSpan(ImageSpan(drawable, align), pos, pos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    pos = sb.indexOf(slot.placeholder, pos + 1)
+                } else {
+                    sb.replace(pos, pos + slot.placeholder.length, slot.fallback)
+                    pos = sb.indexOf(slot.placeholder, pos + slot.fallback.length)
+                }
             }
         }
-        if (parts.pending.isNotEmpty()) {
-            if (spanned.isNotEmpty() && spanned.last() != '\n') spanned.append('\n')
-            spanned.append(parts.pending)
-        }
-        tv.setTextColor(color)
-        tv.text = if (spanned.isEmpty()) source else spanned
-        tv.movementMethod = LinkMovementMethod.getInstance()
+        return sb
     }
 
-    /** 公式画成原尺寸位图。调用方放进可横向滑动的一行，不再和正文挤在一起。 */
-    fun image(ctx: android.content.Context, body: String, color: Int, textSizePx: Float): android.graphics.Bitmap? {
-        return try {
-            io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { return chemBitmap(it, color) }
-            LatexBodies.boxText(body)?.let { return textBox(it, color) }
-            val sketch = io.github.xhr666.wristchat.data.TikzSketch.parse(body)
-            val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
-            if (plot != null && sketch?.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Label } != true) {
-                return plotBitmap(ctx.resources, plot, color)
-            }
-            if (sketch != null) return sketchBitmap(sketch, color)
-            val tv = TextView(ctx)
-            tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx))
-            val drawable = formula(tv, body, color)
-            if (drawable != null) return raster(drawable)
-            val inner = LatexBodies.unwrapBox(body) ?: return null
-            val boxed = formula(tv, inner, color) ?: return null
-            frame(raster(boxed), color)
+    /** 公式/图形画成原尺寸位图并缓存。 */
+    fun image(ctx: Context, body: String, color: Int, textSizePx: Float): Bitmap? {
+        val paintPx = io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx)
+        val cacheKey = "${body}#${color}#${paintPx.toInt()}"
+        bitmaps.get(cacheKey)?.let { return it }
+        val rendered = try {
+            val bmp = io.github.xhr666.wristchat.data.ChemFig.parse(body)?.let { chemBitmap(it, color) }
+                ?: LatexBodies.boxText(body)?.let { textBox(it, color) }
+                ?: run {
+                    val sketch = io.github.xhr666.wristchat.data.TikzSketch.parse(body)
+                    val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
+                    if (plot != null && sketch?.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Label } != true) {
+                        plotBitmap(ctx.resources, plot, color)
+                    } else if (sketch != null) {
+                        sketchBitmap(sketch, color)
+                    } else {
+                        val drawable = formula(ctx, body, color, paintPx)
+                        if (drawable != null) {
+                            raster(drawable)
+                        } else {
+                            val inner = LatexBodies.unwrapBox(body)
+                            val boxed = if (inner != null) formula(ctx, inner, color, paintPx) else null
+                            if (boxed != null) frame(raster(boxed), color) else null
+                        }
+                    }
+                }
+            bmp
         } catch (_: Throwable) {
             null
         }
-    }
-
-    private fun appendFormula(tv: TextView, out: SpannableStringBuilder, body: String, color: Int) {
-        if (FormulaText.unsupported(body)) {
-            val plot = io.github.xhr666.wristchat.data.PgfPlot.series(body)
-            if (plot != null && appendPlot(tv, out, plot, color)) return
-            if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
-            out.append(FormulaText.fallback(body))
-            return
-        }
-        val drawable = formula(tv, body, color)
-        if (drawable == null) {
-            if (out.isNotEmpty() && out.last() != '\n') out.append('\n')
-            out.append(FormulaText.fallback(body))
-            return
-        }
-        appendImage(out, drawable)
-    }
-
-    private fun appendPlot(tv: TextView, out: SpannableStringBuilder, series: io.github.xhr666.wristchat.data.PgfPlot.Series, color: Int): Boolean {
-        return try {
-            val bmp = plotBitmap(tv.resources, series, color) ?: return false
-            val drawable = android.graphics.drawable.BitmapDrawable(tv.resources, bmp)
-            drawable.setBounds(0, 0, bmp.width, bmp.height)
-            appendImage(out, drawable)
-            true
-        } catch (_: Throwable) {
-            false
-        }
+        if (rendered != null) bitmaps.put(cacheKey, rendered)
+        return rendered
     }
 
     private fun plotBitmap(res: android.content.res.Resources, series: io.github.xhr666.wristchat.data.PgfPlot.Series, color: Int): android.graphics.Bitmap? {
@@ -149,13 +145,6 @@ object RichText {
             canvas.drawText(series.ylabel, 4f, 22f, label)
         }
         return bmp
-    }
-
-    private fun appendImage(out: SpannableStringBuilder, drawable: android.graphics.drawable.Drawable) {
-        val at = out.length
-        out.append('\uFFFC')
-        val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BASELINE
-        out.setSpan(ImageSpan(drawable, align), at, at + 1, 33)
     }
 
     private fun raster(drawable: android.graphics.drawable.Drawable): android.graphics.Bitmap {
@@ -352,42 +341,24 @@ object RichText {
         return bmp
     }
 
-    private sealed class Seg {
-        data class Md(val text: String) : Seg()
-        data class Math(val body: String) : Seg()
-    }
-
-    private fun segments(src: String): List<Seg> {
-        if (src.isEmpty()) return emptyList()
-        val out = ArrayList<Seg>()
-        var i = 0
-        for ((range, body) in LatexBodies.ranges(src)) {
-            if (range.first > i) out += Seg.Md(src.substring(i, range.first))
-            out += Seg.Math(body)
-            i = range.last + 1
-        }
-        if (i < src.length) out += Seg.Md(src.substring(i))
-        return out
-    }
-
-    private fun formula(tv: TextView, latex: String, color: Int): JLatexMathDrawable? {
+    private fun formula(ctx: Context, latex: String, color: Int, paintPx: Float): JLatexMathDrawable? {
         if (latex.isBlank() || latex.length > 4096) return null
         for (tryBody in LatexBodies.attempts(latex)) {
-            build(tv, tryBody, color)?.let { return it }
+            build(ctx, tryBody, color, paintPx)?.let { return it }
         }
         return null
     }
 
-    private fun build(tv: TextView, latex: String, color: Int): JLatexMathDrawable? {
-        val key = latex + "#" + color + "#" + tv.textSize.toInt()
+    private fun build(ctx: Context, latex: String, color: Int, paintPx: Float): JLatexMathDrawable? {
+        val key = latex + "#" + color + "#" + paintPx.toInt()
         images.get(key)?.let { return it }
         return try {
             if (!inited) {
-                JLatexMathAndroid.init(tv.context.applicationContext)
+                JLatexMathAndroid.init(ctx.applicationContext)
                 inited = true
             }
             val drawable = JLatexMathDrawable.builder(latex)
-                .textSize(io.github.xhr666.wristchat.ui.FormulaInk.paintPx(tv.textSize))
+                .textSize(paintPx)
                 .color(color)
                 .padding(
                     io.github.xhr666.wristchat.ui.FormulaInk.PAD,
@@ -396,7 +367,7 @@ object RichText {
                     io.github.xhr666.wristchat.ui.FormulaInk.PAD,
                 )
                 .build()
-            val viewport = tv.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+            val viewport = ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
             val iw = drawable.intrinsicWidth.coerceAtLeast(1)
             val ih = drawable.intrinsicHeight.coerceAtLeast(1)
             val scale = io.github.xhr666.wristchat.ui.FormulaLayout.scale(iw, viewport)

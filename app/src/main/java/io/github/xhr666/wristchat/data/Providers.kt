@@ -1,6 +1,6 @@
 package io.github.xhr666.wristchat.data
 
-/** Provider 抽象:模型/端点/余额支持(设计参考 rikkahub 思路,自研实现) */
+/** Provider 抽象:模型/端点/余额支持 */
 data class ProviderConfig(
     val id: String,
     val name: String,

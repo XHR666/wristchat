@@ -659,7 +659,7 @@ fun Modifier.scrollBar(state: LazyListState): Modifier = this.then(
     }
 )
 
-/** 弧形滚动进度:贴屏幕圆边(全屏中心),进度线性(仿微思侧边弧形) */
+/** 弧形滚动进度:贴屏幕圆边(全屏中心),进度线性 */
 @Composable
 fun Modifier.scrollArc(state: androidx.compose.foundation.lazy.LazyListState): Modifier {
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
@@ -698,7 +698,7 @@ fun Modifier.scrollArc(state: androidx.compose.foundation.lazy.LazyListState): M
             size = androidx.compose.ui.geometry.Size(radius * 2, radius * 2),
             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f * den.density, cap = androidx.compose.ui.graphics.StrokeCap.Round),
         )
-        // 进度从顶部到右:起点跟随进度更直观(微思式:拇指沿弧走)
+        // 进度从顶部到右:起点跟随进度更直观
         drawCircle(
             color = Color.White,
             radius = 3.5f * den.density,

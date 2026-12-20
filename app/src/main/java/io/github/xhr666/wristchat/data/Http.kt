@@ -31,12 +31,15 @@ object Http {
             bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.readAllBytesSafe() ?: ""
-        conn.disconnect()
-        return code to text
+        return try {
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.use { it.readAllBytesSafe() } ?: ""
+            code to text
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /** 按行读 SSE。成功时 onLine 收到每一行,返回 (code, "");失败时返回错误正文。 */
@@ -61,33 +64,35 @@ object Http {
             if (userAgent.isNotBlank()) setRequestProperty("User-Agent", userAgent)
             bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
-        conn.outputStream.use { it.write(bytes) }
-        val code = conn.responseCode
-        if (code !in 200..299) {
-            val err = conn.errorStream?.readAllBytesSafe() ?: ""
-            conn.disconnect()
-            return code to err
-        }
-        conn.inputStream.reader(Charsets.UTF_8).use { reader ->
-            val buf = CharArray(128)
-            val pending = StringBuilder()
-            while (true) {
-                val n = reader.read(buf)
-                if (n < 0) break
-                pending.append(buf, 0, n)
-                while (true) {
-                    val nl = pending.indexOf("\n")
-                    if (nl < 0) break
-                    val line = pending.substring(0, nl).trimEnd('\r')
-                    pending.delete(0, nl + 1)
-                    if (line.isNotEmpty()) onLine(line)
-                }
+        return try {
+            conn.outputStream.use { it.write(bytes) }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = conn.errorStream?.use { it.readAllBytesSafe() } ?: ""
+                return code to err
             }
-            val tail = pending.toString().trim()
-            if (tail.isNotEmpty()) onLine(tail)
+            conn.inputStream.reader(Charsets.UTF_8).use { reader ->
+                val buf = CharArray(128)
+                val pending = StringBuilder()
+                while (true) {
+                    val n = reader.read(buf)
+                    if (n < 0) break
+                    pending.append(buf, 0, n)
+                    while (true) {
+                        val nl = pending.indexOf("\n")
+                        if (nl < 0) break
+                        val line = pending.substring(0, nl).trimEnd('\r')
+                        pending.delete(0, nl + 1)
+                        if (line.isNotEmpty()) onLine(line)
+                    }
+                }
+                val tail = pending.toString().trim()
+                if (tail.isNotEmpty()) onLine(tail)
+            }
+            code to ""
+        } finally {
+            conn.disconnect()
         }
-        conn.disconnect()
-        return code to ""
     }
 
     fun get(
@@ -103,11 +108,14 @@ object Http {
             bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream?.readAllBytesSafe() ?: ""
-        conn.disconnect()
-        return code to text
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.use { it.readAllBytesSafe() } ?: ""
+            code to text
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun getBytes(url: String, bearer: String? = null): Pair<Int, ByteArray> {
@@ -117,10 +125,14 @@ object Http {
             readTimeout = READ_TIMEOUT_QUICK
             bearer?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
-        val code = conn.responseCode
-        val data = (if (code in 200..299) conn.inputStream else conn.errorStream)?.readAllBytes() ?: ByteArray(0)
-        conn.disconnect()
-        return code to data
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val data = stream?.use { it.readBytes() } ?: ByteArray(0)
+            code to data
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun InputStream.readAllBytesSafe(): String {

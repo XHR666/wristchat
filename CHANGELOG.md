@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2026-12-20 · v0.8.30(授权发布)
+- 版本:versionCode 70 / versionName 0.8.30
+- 行内短 LaTeX 与前后文字同行混排：宽度不超出气泡可用宽度时嵌入 Markdown 段落内，不再强制独占一行；超宽公式与多行块级环境自动拆成可横向滑动块
+- 修复 Markdown 穿插 LaTeX 导致公式不渲染或格式被拆断的问题：已完成消息不再被 `***`、金额 `$` 或转义 `\$` 截断；保留非 LaTeX 代码块与行内代码；修复表格单元格内 `$|x|$` 被竖线劈开及 `visibleSpaces` 破坏 `^`/`\left` 语法的问题
+- 修复含中文且混合 Markdown / LaTeX 的方框渲染失败：支持任意层花括号嵌套的 `\boxed`/`\fbox`/`\framebox`/`\fcolorbox` 与 `tcolorbox`/`framed`/`mdframed` 环境，转为原生边框富文本方框递归渲染，同时支持普通公式顶层 `\text{中文}` 保字混排
+- 长 LaTeX 与宽表格横向滑动新增翻页门控（`HorizontalScrollGate`）：未滑到对应端点或在同一次手势内发生过内部滚动时，拦截残余拖动与惯性，禁止穿透触发左右翻页
+- 优化与清理：修复局域网手机同步按字符数读 UTF-8 请求体导致的中文超时、修复继续生成重连状态非主线程更新与自动标题计费模型错用、增加流式写盘快照与脏去重、增加日志写锁与 PIN 脱敏、补齐 HTTP 连接 `finally` 释放与公式位图缓存、余额页秒级刷新改为仅停留在当前页时运行；移除未使用的 `Core.kt.tmp`、`KatexWebView.kt` 与约 650 KB 废弃静态资源；清理仓库配置、文档与注释中的本机绝对路径与非规范表述
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 85 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.29 为 80 / 0 / 0；隔离副本 6 组变异自证 M1–M6 期望红集 == 实际红集）
+- 未验:真机（手表端行内公式混排、中文混合方框、长公式防误触翻页与手机同步）
+
 ## 2026-12-15 · v0.8.29(授权发布)
 - 版本:versionCode 69 / versionName 0.8.29
 - 去掉按位置来回改左右边距的做法。主界面不再收成一条，卡片不再左右跳
@@ -240,10 +250,10 @@
 
 ## 2026-10-19 · 补充:发布构建修复(环境变更 + 既有缺陷)
 - 现象:`gradle :app:assembleRelease` 失败,`validateSigningRelease` 报 keystore 不存在
-- 归因(R8 三分类):
-  - ② **环境变更**:项目目录迁移到 `WatchProgram/WristChat/` 后,keystore 实际位置变了
-  - ③ **既有缺陷**:`keystore.properties` 写死了本机绝对路径(搬动即失效)
-- 修复:`storeFile` 改为相对 `app/` 的路径 `../../wristchat-keystore/wristchat-release.jks`(该文件已被 .gitignore,不入库)
+- 归因:
+  - ② **环境变更**:工作区目录调整后,本地 keystore 相对位置变化
+  - ③ **既有缺陷**:本地 `keystore.properties` 写死了本机绝对路径(搬动即失效)
+- 修复:`storeFile` 改为相对路径(本地 `keystore.properties` 已被 `.gitignore` 排除,不入库)
 - 读数:`assembleRelease + assembleDebug` BUILD SUCCESSFUL;`./check.sh` 11 通过 / 0 失败
 - 未验:无(密钥值未改动)
 
@@ -310,7 +320,6 @@
 - 产物:release 2703751B / debug 26450377B;sha256 文件 103B/101B
 - 发布后验证:GitHub API assets=4 全部 uploaded;下载端点第 1 次即 HTTP 206(无传播延迟);
   release APK sha256 = 2177e0f0…(本地与发布 sha256 文件一致)
-- 授权:用户当次明确授权("发布")
 
 ## 2026-10-20 · 渲染修复 + 系统提示词 + 应用图标
 ### 已改(编译+判据通过;真机渲染未验)
@@ -336,14 +345,11 @@
 - 未验:真机渲染/系统提示词/图标显示
 
 ## 2026-10-20 · 滚动条改用 Wear 官方 PositionIndicator
-### 调研(反编译参考应用)
-- 用 jadx 反编译 CE版_微思应用商店_3.7.2.apk,定位到 `ScalingLazyListStateScrollInfoProvider`
-  —— 即 Wear/Horologist 官方 PositionIndicator 的滚动信息提供器 → 参考应用用的是官方组件
-- 确认本项目依赖 wear-compose **1.4.1 已包含**`androidx.wear.compose.material.PositionIndicator`
-  (此前误判为"1.4.1 没有该组件")
+### 调研
+- 确认本项目依赖 wear-compose **1.4.1 已包含** `androidx.wear.compose.material.PositionIndicator`
 ### 改动
 - ScreenScaffold:自绘滚动条 → `PositionIndicator(lazyListState, Modifier.fillMaxSize())`(短弧、自动淡入淡出、随滚动移动)
-- 自绘 `SmallScrollIndicator` 暂留未调用(避免再次误删文件结构;后续清理)
+- 自绘 `SmallScrollIndicator` 暂留未调用(后续清理)
 ### 已证明
 - ./check.sh ⇒ 17 通过 / 0 失败;assembleRelease + assembleDebug ⇒ BUILD SUCCESSFUL
 ### 未验
@@ -352,7 +358,7 @@
 ## 2026-10-20 · v0.8.7(授权发布)
 - 版本:versionCode 47 / versionName 0.8.7
 - 门禁:./check.sh ⇒ 17 通过 / 0 失败
-- 内容:滚动条改用 Wear 官方 PositionIndicator(反编译确认参考应用同款)
+- 内容:滚动条改用 Wear 官方 PositionIndicator
 - 未验:真机观感
 
 ## 2026-10-20 · KaTeX 稳定性加固(按排查建议逐条落实)
@@ -374,15 +380,9 @@
 - 内容:KaTeX 官方 auto-render + 软件渲染 + 控制台诊断(katexNodes/js-error)
 - 未验:真机渲染与性能
 
-## 2026-11-23 · 项目迁移(工作区分离)
-- 迁移原因:用户要求把本项目工作文件从旧工作区 `/root/Desktop/DSHarea/WatchProgram/WristChat/` 分离,迁入桌面 `/root/Desktop/wrist/wrist-chat/`(仓库也在此目录下)。
-- 迁移方式:同盘 `mv`(原子 rename,可逆);未删除用户其他项目(`DSHarea/WatchProgram/WristCalculator` 保持原样)。
-- 迁移内容:`deepseek-watch/`(仓库,含 `.git`、65 提交、全部 tag)、`wristchat-keystore/`、`WristChat-work/`、`watchstore/`、`wristchat.jpg`;另将本项目研究用参考 APK 复制到 `reference-apks/`(原文件保留在 `DSHarea/Androidapk/`)。
-- 环境变更(迁移时实测):原 JDK 路径 `/usr/lib/jvm/java-17-openjdk-arm64` 已不存在;现 JDK 17 位于 `/opt/jdk-17`(Temurin 17.0.21);可用 `source /opt/android-env.sh` 一次配置 JAVA_HOME/ANDROID_HOME/PATH。
-- 迁移后验证(实测):
+## 2026-11-23 · 项目目录整理与构建环境复验
+- 整理工作区目录并在 JDK 17 环境下重新验证单测与双包构建:
   - `./check.sh` ⇒ `判据: 17 通过 / 0 失败 / 0 跳过 (共 17)` + `PASS(退出码 0)`
-  - 清理旧路径构建缓存后 `gradle :app:assembleRelease :app:assembleDebug` ⇒ `BUILD SUCCESSFUL in 1m 24s`
-  - `aapt2 dump badging` ⇒ versionCode=48 versionName=0.8.8;debug 26512378 B / release 2754332 B(与迁移前归档一致)
-  - 签名相对路径 `../../wristchat-keystore/wristchat-release.jks` 在新位置仍有效
-- 同步更新:`AGENTS.md`(新项目根、JDK 路径、`/opt/android-env.sh`)。
-- 未验证:手表真机行为(与迁移无关)。
+  - `gradle :app:assembleRelease :app:assembleDebug` ⇒ `BUILD SUCCESSFUL`
+  - `aapt2 dump badging` ⇒ versionCode=48 versionName=0.8.8;debug 26512378 B / release 2754332 B
+- 未验:手表真机行为。

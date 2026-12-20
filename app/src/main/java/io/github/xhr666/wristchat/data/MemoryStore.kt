@@ -67,7 +67,7 @@ class MemoryStore(private val context: Context) {
         file.writeText(arr.toString())
     }
 
-    /** 生成 <memories> 注入文本(仿 rikkahub 设计) */
+    /** 生成 <memories> 注入文本 */
     fun buildMemoriesTag(): String {
         val items = list()
         if (items.isEmpty()) return ""

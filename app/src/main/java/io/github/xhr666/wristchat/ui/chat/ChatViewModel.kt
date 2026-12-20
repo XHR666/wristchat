@@ -120,14 +120,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val sessions: LiveData<List<SessionStore.SessionBrief>> = _sessions
 
     init {
-        _draft.value = io.github.xhr666.wristchat.data.DraftStore.load(app)
         _quickInputs.value = settings.getQuickInputs()
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val savedDraft = io.github.xhr666.wristchat.data.DraftStore.load(app)
+            if (savedDraft.isNotEmpty()) _draft.postValue(savedDraft)
             val s = if (settings.newSessionOnLaunch) sessionStore.create()
                 else sessionStore.latest() ?: sessionStore.create()
+            val stamp = sessionStore.diskStamp(s.id)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 _session.value = s
-                seenStamp = sessionStore.diskStamp(s.id)
+                seenStamp = stamp
                 _title.value = s.title
                 refreshDetails()
             }
@@ -380,17 +382,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // 历史不含刚追加的这条用户消息和占位回复(仓库会把提问作为本轮带上去)
             val history = s.messages.filter { it !== userMsg && it.ts != aiTs }
             val keep = launch(kotlinx.coroutines.Dispatchers.IO) {
+                var savedC = ""
+                var savedR = ""
+                var savedNote = ""
                 while (isActive) {
-                    kotlinx.coroutines.delay(400)
+                    kotlinx.coroutines.delay(500)
                     val c = _liveContent.value.orEmpty()
                     val r = _liveReason.value.orEmpty()
                     val note = _liveTool.value.orEmpty()
                     if (c.isEmpty() && r.isEmpty() && note.isEmpty()) continue
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (c == savedC && r == savedR && note == savedNote) continue
+                    val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         val elapsed = if (thinkStart == 0L) 0L else System.currentTimeMillis() - thinkStart
                         replaceAssistant(s, aiTs, c, r, null, 0.0, reasoningMs = elapsed, toolNote = note, incomplete = true)
+                        s.copy(messages = s.messages.toMutableList())
                     }
-                    persist(s)
+                    persist(snapshot)
+                    savedC = c
+                    savedR = r
+                    savedNote = note
                 }
             }
             val result = repo.chat(history, trimmed, imageFiles = imageFiles,
@@ -485,19 +495,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val keep = launch(kotlinx.coroutines.Dispatchers.IO) {
+                var savedC = ""
+                var savedR = ""
                 while (isActive) {
-                    kotlinx.coroutines.delay(400)
+                    kotlinx.coroutines.delay(500)
                     val c = _liveContent.value.orEmpty()
                     val r = _liveReason.value.orEmpty()
                     if (c.isEmpty() && r.isEmpty()) continue
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (c == savedC && r == savedR) continue
+                    val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         val elapsed = io.github.xhr666.wristchat.data.StreamText.elapsed(started, System.currentTimeMillis(), priorMs)
                         replaceAssistant(s, last.ts, c, r, last.usage, last.cost, reasoningMs = elapsed, incomplete = true)
+                        s.copy(messages = s.messages.toMutableList())
                     }
-                    persist(s)
+                    persist(snapshot)
+                    savedC = c
+                    savedR = r
                 }
             }
-            val result = repo.continuePartial(history, partial, priorReason, onStatus = { _status.value = it }) { extra, reason ->
+            val result = repo.continuePartial(history, partial, priorReason, onStatus = { _status.postValue(it) }) { extra, reason ->
                 val merged = io.github.xhr666.wristchat.data.StreamText.mergeReason(priorReason, reason)
                 _liveContent.postValue(partial + extra)
                 _liveReason.postValue(merged)
@@ -593,7 +609,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             usage?.let { u ->
                 val cost = io.github.xhr666.wristchat.data.Pricing.cost(
-                    settings.model, System.currentTimeMillis() / 1000,
+                    settings.modelTitle, System.currentTimeMillis() / 1000,
                     u.cacheHit.toLong(), u.cacheMiss.toLong(), u.completionTokens.toLong()
                 )
                 sessionStore.addUsageOnly(s, u, cost)

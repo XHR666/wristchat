@@ -17,6 +17,10 @@ object StreamRender {
         var i = 0
         val n = text.length
         while (i < n) {
+            if (text[i] == '\\' && i + 1 < n && text[i + 1] == '$') {
+                i += 2
+                continue
+            }
             if (text.startsWith("```", i)) {
                 val close = text.indexOf("```", i + 3)
                 if (close < 0) return i
@@ -42,9 +46,20 @@ object StreamRender {
                 continue
             }
             if (text[i] == '$') {
-                val close = text.indexOf('$', i + 1)
+                // 美元符后紧跟空白不是行内公式起手
+                if (i + 1 < n && text[i + 1].isWhitespace()) {
+                    i++
+                    continue
+                }
+                val close = findClosingDollar(text, i + 1)
                 if (close < 0) return i
                 i = close + 1
+                continue
+            }
+            if (text.startsWith("***", i) && isHorizontalRule(text, i)) {
+                var end = i
+                while (end < n && text[end] != '\n') end++
+                i = end
                 continue
             }
             if (text.startsWith("**", i)) {
@@ -62,5 +77,35 @@ object StreamRender {
             i++
         }
         return n
+    }
+
+    private fun findClosingDollar(text: String, from: Int): Int {
+        var j = from
+        while (j < text.length) {
+            if (text[j] == '\\' && j + 1 < text.length) {
+                j += 2
+                continue
+            }
+            if (text[j] == '$') return j
+            j++
+        }
+        return -1
+    }
+
+    private fun isHorizontalRule(text: String, starPos: Int): Boolean {
+        var lineStart = starPos
+        while (lineStart > 0 && text[lineStart - 1] != '\n') lineStart--
+        for (k in lineStart until starPos) {
+            if (text[k] != ' ' && text[k] != '\t') return false
+        }
+        var stars = 0
+        var k = starPos
+        while (k < text.length && text[k] != '\n') {
+            val ch = text[k]
+            if (ch == '*') stars++
+            else if (ch != ' ' && ch != '\t' && ch != '\r') return false
+            k++
+        }
+        return stars >= 3
     }
 }

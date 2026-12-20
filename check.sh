@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# WristChat 判据入口(能失败:R1)。用法: ./check.sh [额外 gradle 参数]
-# 依赖: JAVA_HOME(可选,默认 PATH 里的 java)、ANDROID_HOME(构建需要)、gradlew(仓库自带)
+# WristChat 单测门禁入口。用法: ./check.sh [--offline] [额外 gradle 参数]
+# 依赖: JAVA_HOME(JDK 17)、ANDROID_HOME、PATH 中的 gradle(或通过 GRADLE_BIN 指定)
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -32,7 +32,7 @@ if [ $((FAILS + ERRS)) -gt 0 ]; then
   rm -f "$LOG"; exit 1
 fi
 if [ "$TOTAL" -eq 0 ]; then
-  echo "FAIL: 一条判据都没跑(R1 假绿)"
+  echo "FAIL: 一条判据都没跑(禁止假绿)"
   rm -f "$LOG"; exit 1
 fi
 if [ "$RC" -ne 0 ]; then

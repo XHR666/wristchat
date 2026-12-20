@@ -65,11 +65,11 @@ object LatexBodies {
         return sb.toString().replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
     }
 
-    /** 去掉文档脚手架和代码围栏。这些行不是公式，画失败后会整段源码露在气泡里。 */
+    /** 去掉文档脚手架和 LaTeX/TikZ 代码围栏；保留普通编程代码块与行内代码。 */
     fun forDisplay(src: String): String {
-        val (held, verbs) = holdVerb(normalize(src))
-        var s = held
-        s = s.replace(Regex("```[a-zA-Z0-9]*\\n?"), "").replace("```", "")
+        val (heldVerb, verbs) = holdVerb(normalize(src))
+        val (heldCode, codes) = holdNonLatexCode(heldVerb)
+        var s = heldCode
         s = s.lineSequence().filterNot { isScaffold(it.trim()) }.joinToString("\n")
         s = prose(s)
         s = slides(s)
@@ -79,7 +79,61 @@ object LatexBodies {
         s = replaceCe(s)
         s = replaceSi(s)
         s = tables(s)
+        s = restoreCode(s, codes)
         return restoreVerb(s, verbs).trim()
+    }
+
+    private fun holdNonLatexCode(src: String): Pair<String, List<String>> {
+        val kept = ArrayList<String>()
+        val out = StringBuilder(src.length)
+        var i = 0
+        while (i < src.length) {
+            if (src.startsWith("```", i)) {
+                val nl = src.indexOf('\n', i + 3)
+                val close = if (nl >= 0) src.indexOf("```", nl + 1) else src.indexOf("```", i + 3)
+                if (close >= 0) {
+                    val lang = if (nl >= 0 && nl < close) src.substring(i + 3, nl).trim().lowercase() else ""
+                    val inner = if (nl >= 0 && nl < close) src.substring(nl + 1, close) else src.substring(i + 3, close)
+                    if (isLatexFence(lang, inner)) {
+                        out.append(inner)
+                    } else {
+                        val n = kept.size
+                        kept += src.substring(i, close + 3)
+                        out.append("\uE002").append(n).append("\uE003")
+                    }
+                    i = close + 3
+                    continue
+                }
+            }
+            if (src[i] == '`' && !src.startsWith("```", i)) {
+                val close = src.indexOf('`', i + 1)
+                if (close > i && !src.substring(i + 1, close).contains('\n')) {
+                    val n = kept.size
+                    kept += src.substring(i, close + 1)
+                    out.append("\uE002").append(n).append("\uE003")
+                    i = close + 1
+                    continue
+                }
+            }
+            out.append(src[i])
+            i++
+        }
+        return out.toString() to kept
+    }
+
+    private fun restoreCode(src: String, kept: List<String>): String =
+        Regex("""\uE002(\d+)\uE003""").replace(src) { m ->
+            kept.getOrElse(m.groupValues[1].toInt()) { "" }
+        }
+
+    private fun isLatexFence(lang: String, inner: String): Boolean {
+        if (lang in setOf("latex", "tex", "tikz", "math")) return true
+        if (lang.isNotEmpty()) return false
+        val t = inner.trimStart()
+        return t.startsWith("\\documentclass") || t.startsWith("\\begin{") ||
+            t.startsWith("\\chemfig") || t.startsWith("\\draw") ||
+            t.startsWith("\\boxed") || t.startsWith("\\fbox") ||
+            t.startsWith("$$") || t.startsWith("\\[")
     }
 
     /** `\verb|...|` 里的内容是举例，不能再当成命令拆掉。 */
@@ -98,9 +152,13 @@ object LatexBodies {
             kept.getOrElse(m.groupValues[1].toInt()) { "" }
         }
 
-    /** 整段方框里是文字（尤其是中文）时，不交给公式库。 */
+    /** 整段方框里是纯文字（尤其是中文、不含复杂公式或 Markdown）时返回纯文字；混合内容交由富文本方框。 */
     fun boxText(src: String): String? {
         val inner = unwrapBox(src) ?: return null
+        if (inner.contains("**") || inner.contains("$") || inner.contains("\\(") || inner.contains("\\[")) return null
+        if (Regex("""\\(?:frac|sqrt|sum|int|prod|lim|begin|chemfig|draw|addplot|alpha|beta|gamma|delta|pi|theta|pm|times|cdot|leq|geq|neq)\b""").containsMatchIn(inner)) {
+            return null
+        }
         val text = Regex("""\\text\*?\{([^{}]*)\}""").replace(inner) { it.groupValues[1] }
             .replace(Regex("""\\[a-zA-Z]+"""), "")
             .replace("{", "")
@@ -181,13 +239,13 @@ object LatexBodies {
         return out
     }
 
-    /** `\section{标题}` 这类结构命令不是公式。留在正文里会整段显示成源码。 */
+    /** `\section{标题}` 这类结构命令不是公式。保留粗斜体语义，避免破坏方框内 Markdown/LaTeX 混排。 */
     fun prose(src: String): String {
         var s = src
         s = s.replace(Regex("""\\begin\{(?:itemize|enumerate|description)\}"""), "")
         s = s.replace(Regex("""\\end\{(?:itemize|enumerate|description)\}"""), "")
         s = Regex("""\\(?:sub)*section\*?\{([^{}]*)\}""").replace(s) { "\n${it.groupValues[1]}\n" }
-        s = Regex("""\\(?:textbf|textit|emph|textrm)\{([^{}]*)\}""").replace(s) { it.groupValues[1] }
+        s = Regex("""\\textrm\{([^{}]*)\}""").replace(s) { it.groupValues[1] }
         s = s.replace(Regex("""\\item\s*"""), "\n• ")
         return s
     }
@@ -263,27 +321,47 @@ object LatexBodies {
             line.startsWith("\\author") || line.startsWith("\\date")
     }
 
-    /** 公式模式会丢掉普通空格。这里改成强制空格，成功和失败时都看得到。 */
+    /**
+     * 公式模式会丢掉两个词之间的普通空格（如 `kJ mol`）。
+     * 只在相邻字母/数字词之间改为强制空格，避免在 `^`、`_`、`\left`、`\sqrt` 或运算符旁插入 `\ ` 破坏语法。
+     */
     fun visibleSpaces(src: String): String {
         val out = StringBuilder()
         var i = 0
         while (i < src.length) {
             if (src[i] == '\\') {
-                out.append('\\')
+                val start = i
                 i++
-                if (i < src.length) {
-                    out.append(src[i])
+                if (i < src.length && src[i].isLetter()) {
+                    while (i < src.length && src[i].isLetter()) i++
+                    out.append(src, start, i)
+                } else if (i < src.length) {
+                    out.append(src, start, i + 1)
                     i++
+                } else {
+                    out.append('\\')
                 }
                 continue
             }
             if (src[i] == ' ' || src[i] == '\t') {
+                val start = i
                 var n = 0
                 while (i < src.length && (src[i] == ' ' || src[i] == '\t')) {
                     n++
                     i++
                 }
-                repeat(n.coerceAtMost(4)) { out.append("\\ ") }
+                val prev = if (start > 0) src[start - 1] else null
+                val next = if (i < src.length) src[i] else null
+                val prevIsCmd = isEndOfTexCommand(src, start - 1)
+                val betweenWords = prev != null && next != null &&
+                    !prevIsCmd &&
+                    (prev.isLetterOrDigit() || prev == ')') &&
+                    (next.isLetterOrDigit() || next == '(')
+                if (betweenWords) {
+                    repeat(n.coerceAtMost(4)) { out.append("\\ ") }
+                } else {
+                    out.append(' ')
+                }
                 continue
             }
             out.append(src[i])
@@ -292,11 +370,20 @@ object LatexBodies {
         return out.toString()
     }
 
+    private fun isEndOfTexCommand(src: String, idx: Int): Boolean {
+        if (idx < 0 || !src[idx].isLetter()) return false
+        var k = idx
+        while (k > 0 && src[k - 1].isLetter()) k--
+        return k > 0 && src[k - 1] == '\\'
+    }
+
     /** 绘制时按这个顺序试。对齐符 `&` 和 aligned 环境是 JLatexMath 整段失败的常见原因。 */
     fun attempts(body: String): List<String> {
-        val raw = visibleSpaces(braceFrac(body.trim()))
+        val clean = braceFrac(body.trim())
+        val raw = visibleSpaces(clean)
         if (raw.isEmpty()) return emptyList()
         val ce = inlineCe(raw)
+        val cleanCe = inlineCe(clean)
         val uni = unicodeMath(ce)
         val noAmp = ce.replace("&", "")
         val soft = soften(noAmp)
@@ -304,8 +391,9 @@ object LatexBodies {
         val array = flat
             .replace("\\begin{aligned}", "\\begin{array}{l}")
             .replace("\\end{aligned}", "\\end{array}")
-        val plain = safe(raw)
-        return listOf(raw, uni, ce, noAmp, soft, flat, array, plain).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val plain = safe(clean)
+        return listOf(raw, clean, uni, ce, cleanCe, noAmp, soft, flat, array, plain)
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     }
 
     /**
@@ -464,7 +552,7 @@ object LatexBodies {
         return s
     }
 
-    private fun readBrace(src: String, open: Int): Pair<String, Int>? {
+    internal fun readBrace(src: String, open: Int): Pair<String, Int>? {
         if (open >= src.length || src[open] != '{') return null
         var depth = 0
         val inner = StringBuilder()
@@ -552,17 +640,24 @@ object LatexBodies {
         return out.toString()
     }
 
-    /** 整段就是 `\boxed{...}` 时返回里面的内容。夹在别的式子中间则不是外框。 */
+    /** 整段就是 `\boxed{...}` / `\fbox{...}` / `\framebox{...}` 时返回里面的内容。夹在别的式子中间则不是外框。 */
     fun unwrapBox(src: String): String? {
         val t = src.trim()
         val token = when {
             t.startsWith("\\boxed") -> "\\boxed"
             t.startsWith("\\fbox") -> "\\fbox"
+            t.startsWith("\\framebox") -> "\\framebox"
             else -> return null
         }
         var i = token.length
         if (i < t.length && t[i].isLetter()) return null
         while (i < t.length && t[i].isWhitespace()) i++
+        while (i < t.length && t[i] == '[') {
+            val end = t.indexOf(']', i + 1)
+            if (end < 0) return null
+            i = end + 1
+            while (i < t.length && t[i].isWhitespace()) i++
+        }
         val brace = readBrace(t, i) ?: return null
         if (brace.second != t.length) return null
         return brace.first

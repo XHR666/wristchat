@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.xhr666.wristchat"
         minSdk = 30
         targetSdk = 34
-        versionCode = 69
-        versionName = "0.8.29"
+        versionCode = 70
+        versionName = "0.8.30"
     }
 
     signingConfigs {
@@ -81,7 +81,7 @@ dependencies {
 
     // 渲染与工具
     implementation("io.noties.markwon:core:4.6.2")
-    // 原生公式(GPL-2.0 + 链接例外)。气泡里不再用 WebView。
+    // 原生公式(GPL-2.0 + 链接例外)。
     implementation("ru.noties:jlatexmath-android:0.2.0")
     implementation("com.google.zxing:core:3.5.3")
 }
