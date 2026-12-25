@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         stoppedAt = System.currentTimeMillis()
-        (application as? WristChatApp)?.appVisible = false
+        (application as? WristChatApp)?.onBecameHidden()
     }
 
     override fun onStart() {
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        // OPPO 表冠是鼠标滚轮(AXIS_VSCROLL)。cnwearoverlay 在目标机上把它换成旋转编码器的 AXIS_SCROLL。
+        // 部分手表系统的表冠输入上报为滚轮轴(AXIS_VSCROLL)，经覆盖层转换为旋转轴(AXIS_SCROLL)。
         val mapped = CnWearOverlay.rotaryEvent(ev)
         try {
             if (mapped.action == MotionEvent.ACTION_SCROLL) {

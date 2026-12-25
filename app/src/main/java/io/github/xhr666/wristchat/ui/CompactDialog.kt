@@ -1,22 +1,19 @@
 package io.github.xhr666.wristchat.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,13 +22,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cc.star0.wear.lib.cnwearoverlay.runtime.CnWearOverlay
+import io.github.xhr666.wristchat.ui.common.RoundInsets
 import kotlinx.coroutines.launch
 
 val LocalDialogScroll = staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
 
 /**
- * 统一紧凑弹窗:宽度贴合内容,标题居中,按钮居中,内容超高自动滚动。
- * 修复:原生 AlertDialog 过宽/按钮位置怪/内容显示太少等问题。
+ * 全圆屏原生弹窗：铺满圆形表盘，标题贴合上圆弧、正文充分利用中段弦宽、操作按钮贴合下圆弧，
+ * 滚动时复用表圈弧形指示器（RimArc），并支持表冠旋转滚动。
  */
 @Composable
 fun CompactDialog(
@@ -45,17 +43,6 @@ fun CompactDialog(
     content: @Composable () -> Unit,
 ) {
     val c = LocalWrist.current
-    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
-    val sw = cfg.screenWidthDp.toFloat()
-    val sh = cfg.screenHeightDp.toFloat()
-    val diameter = minOf(sw, sh)
-    val box = io.github.xhr666.wristchat.ui.common.RoundInsets.dialogBox(
-        diameter, minOf(sh - 28f, 168f), minOf(sw * 0.86f, 176f),
-    )
-    val maxW = box.first
-    val maxH = box.second.dp
-    // 改用系统 Dialog 窗口承载:自绘全屏覆盖层在部分手表上不显示/被页面布局影响;
-    // 系统窗口天然置顶、自带遮罩(点击外部关闭),不再需要自绘 mask。
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     Dialog(
@@ -98,82 +85,95 @@ fun CompactDialog(
                 if (window != null && previous != null && window.callback !== previous) window.callback = previous
             }
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(c.bg),
+        ) {
+            val diameter = minOf(maxWidth.value, maxHeight.value)
+            val dlg = RoundInsets.roundDialogLayout(diameter)
             val hasActions = confirmText != null || dismissText != null
-            val titleSlot = 44f
-            val actionSlot = if (hasActions) 36f else 0f
-            val padSlot = 20f
-            val contentCap = DialogFit.contentMax(maxH.value, titleSlot, actionSlot, padSlot).dp
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = c.surface,
-                shadowElevation = 0.dp,
-                modifier = Modifier.widthIn(min = minOf(150f, maxW).dp, max = maxW.dp),
+
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = dlg.topPad.dp, bottom = dlg.bottomPad.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box {
-                Column(
+                Text(
+                    title,
+                    color = c.text,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = dlg.titleInset.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
                     Modifier
-                        .heightIn(max = maxH)
-                        .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = dlg.bodyInset.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(4.dp))
-                    Box(
+                    CompositionLocalProvider(LocalDialogScroll provides scroll) { content() }
+                }
+                if (hasActions) {
+                    Row(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .heightIn(max = contentCap),
+                            .padding(start = dlg.actionInset.dp, end = dlg.actionInset.dp, top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CompositionLocalProvider(LocalDialogScroll provides scroll) { content() }
-                    }
-                    if (hasActions) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 2.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (dismissText != null) {
-                                Text(
-                                    dismissText,
-                                    color = c.hint,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier
-                                        .clickable { (onDismissButton ?: onDismiss).invoke() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                            if (confirmText != null) {
-                                Text(
-                                    confirmText,
-                                    color = if (confirmEnabled) c.accent else c.hint,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier
-                                        .clickable(enabled = confirmEnabled) { onConfirm?.invoke() }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
+                        if (dismissText != null) {
+                            Text(
+                                dismissText,
+                                color = c.hint,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(c.surface)
+                                    .border(1.dp, c.border, RoundedCornerShape(50))
+                                    .clickable { (onDismissButton ?: onDismiss).invoke() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
+                        }
+                        if (confirmText != null) {
+                            Text(
+                                confirmText,
+                                color = if (confirmEnabled) c.accent else c.hint,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (confirmEnabled) c.accent.copy(alpha = 0.16f) else c.surface)
+                                    .border(1.dp, if (confirmEnabled) c.accent.copy(alpha = 0.55f) else c.border, RoundedCornerShape(50))
+                                    .clickable(enabled = confirmEnabled) { onConfirm?.invoke() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            )
                         }
                     }
                 }
-                if (scroll.maxValue > 0) {
-                    Canvas(Modifier.matchParentSize()) {
-                        val bar = 3.dp.toPx()
-                        val inset = 2.dp.toPx()
-                        val topPad = 10.dp.toPx()
-                        val track = (size.height - topPad * 2).coerceAtLeast(1f)
-                        val thumb = (track * 0.28f).coerceIn(16f, track)
-                        val y = topPad + (scroll.value / scroll.maxValue.toFloat()) * (track - thumb)
-                        drawRoundRect(
-                            color = Color(0xFFD7DCE1),
-                            topLeft = Offset(size.width - bar - inset, y),
-                            size = Size(bar, thumb),
-                            cornerRadius = CornerRadius(bar, bar),
-                        )
-                    }
-                }
-                }
+            }
+
+            if (scroll.maxValue > 0) {
+                val viewport = scroll.viewportSize.toFloat().coerceAtLeast(1f)
+                val arc = RimScroll.fromScroll(
+                    offset = scroll.value.toFloat(),
+                    extent = viewport,
+                    range = scroll.maxValue.toFloat() + viewport,
+                )
+                if (arc != null) RimArc(arc.first, arc.second)
             }
         }
     }
@@ -183,7 +183,7 @@ fun CompactDialog(
 fun CompactRows(items: List<String>, checked: Int? = null, onPick: (Int) -> Unit) {
     val c = LocalWrist.current
     val scroll = LocalDialogScroll.current ?: rememberScrollState()
-    Column(Modifier.verticalScroll(scroll)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
         items.forEachIndexed { i, s ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
             Text(
@@ -194,7 +194,7 @@ fun CompactRows(items: List<String>, checked: Int? = null, onPick: (Int) -> Unit
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onPick(i) }
-                    .padding(vertical = 7.dp),
+                    .padding(vertical = 8.dp),
             )
         }
     }

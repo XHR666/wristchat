@@ -117,7 +117,13 @@ class SessionStore(private val context: Context) {
         val out = ArrayList<SessionBrief>(files.size)
         for (f in files) {
             try {
-                val o = JSONObject(f.readText())
+                val raw = f.readText()
+                val fast = parseBriefHeaderFast(raw)
+                if (fast != null) {
+                    out.add(fast)
+                    continue
+                }
+                val o = JSONObject(raw)
                 val msgs = msgsOf(o)
                 var msgCost = 0.0
                 for (i in 0 until msgs.length()) {
@@ -252,7 +258,7 @@ class SessionStore(private val context: Context) {
             put("title", s.title)
             put("createdAt", s.createdAt)
             put("updatedAt", s.updatedAt)
-            put("messages", msgs.toString())
+            put("msgCount", s.messages.size)
             put("totalTokens", s.totalTokens)
             put("totalCacheHit", s.totalCacheHit)
             put("totalCacheMiss", s.totalCacheMiss)
@@ -260,6 +266,7 @@ class SessionStore(private val context: Context) {
             put("totalCost", s.totalCost)
             put("totalRequests", s.totalRequests)
             put("compressedCount", s.compressedCount)
+            put("messages", msgs.toString())
         }
         // 原子写:先写 .tmp 再 rename,防崩溃损坏
         val target = File(dir, "${s.id}.json")
@@ -335,5 +342,151 @@ class SessionStore(private val context: Context) {
             runCatching { arr.put(JSONObject(f.readText())) }
         }
         return arr.toString()
+    }
+
+    companion object {
+        /**
+         * 轻量顶层 JSON 字段快读：直接从会话头提取摘要，跳过庞大的 `messages` 字段，
+         * 避免多会话/长会话场景在会话列表或冷启动时反序列化全部历史消息。
+         * 老格式（无 `msgCount` 字段）返回 null，交由完整解析兜底。
+         */
+        fun parseBriefHeaderFast(raw: String): SessionBrief? {
+            if (!raw.contains("\"msgCount\"")) return null
+            var id: String? = null
+            var title = "新会话"
+            var updatedAt = 0L
+            var totalCost = 0.0
+            var msgCount = -1
+
+            var i = raw.indexOf('{')
+            if (i < 0) return null
+            i++
+            val n = raw.length
+            while (i < n) {
+                while (i < n && (raw[i].isWhitespace() || raw[i] == ',')) i++
+                if (i >= n || raw[i] == '}') break
+                if (raw[i] != '"') return null
+                val keyRes = readJsonString(raw, i) ?: return null
+                val key = keyRes.first
+                i = keyRes.second
+                while (i < n && raw[i].isWhitespace()) i++
+                if (i >= n || raw[i] != ':') return null
+                i++
+                while (i < n && raw[i].isWhitespace()) i++
+                if (i >= n) break
+                when (key) {
+                    "id" -> {
+                        val v = readJsonString(raw, i) ?: return null
+                        id = v.first
+                        i = v.second
+                    }
+                    "title" -> {
+                        val v = readJsonString(raw, i) ?: return null
+                        title = v.first.ifBlank { "新会话" }
+                        i = v.second
+                    }
+                    "updatedAt" -> {
+                        val v = readJsonPrimitive(raw, i)
+                        updatedAt = v.first.toLongOrNull() ?: 0L
+                        i = v.second
+                    }
+                    "totalCost" -> {
+                        val v = readJsonPrimitive(raw, i)
+                        totalCost = v.first.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                        i = v.second
+                    }
+                    "msgCount" -> {
+                        val v = readJsonPrimitive(raw, i)
+                        msgCount = v.first.toIntOrNull() ?: -1
+                        i = v.second
+                    }
+                    else -> {
+                        i = skipJsonValue(raw, i)
+                        if (i < 0) return null
+                    }
+                }
+                if (id != null && msgCount >= 0 && updatedAt > 0L && key == "messages") break
+            }
+            if (id.isNullOrBlank() || msgCount < 0) return null
+            return SessionBrief(id = id, title = title, updatedAt = updatedAt, totalCost = totalCost, msgCount = msgCount)
+        }
+
+        private fun readJsonString(s: String, openQuote: Int): Pair<String, Int>? {
+            if (openQuote >= s.length || s[openQuote] != '"') return null
+            val sb = StringBuilder()
+            var i = openQuote + 1
+            while (i < s.length) {
+                val ch = s[i]
+                if (ch == '\\' && i + 1 < s.length) {
+                    val nxt = s[i + 1]
+                    when (nxt) {
+                        '"', '\\', '/' -> { sb.append(nxt); i += 2 }
+                        'n' -> { sb.append('\n'); i += 2 }
+                        'r' -> { sb.append('\r'); i += 2 }
+                        't' -> { sb.append('\t'); i += 2 }
+                        'u' -> {
+                            if (i + 5 < s.length) {
+                                val code = s.substring(i + 2, i + 6).toIntOrNull(16)
+                                if (code != null) sb.append(code.toChar())
+                                i += 6
+                            } else i += 2
+                        }
+                        else -> { sb.append(nxt); i += 2 }
+                    }
+                    continue
+                }
+                if (ch == '"') return sb.toString() to (i + 1)
+                sb.append(ch)
+                i++
+            }
+            return null
+        }
+
+        private fun readJsonPrimitive(s: String, start: Int): Pair<String, Int> {
+            var i = start
+            while (i < s.length && s[i] !in ",}\n\r\t ") i++
+            return s.substring(start, i) to i
+        }
+
+        private fun skipJsonValue(s: String, start: Int): Int {
+            if (start >= s.length) return -1
+            return when (s[start]) {
+                '"' -> {
+                    var i = start + 1
+                    while (i < s.length) {
+                        if (s[i] == '\\') { i += 2; continue }
+                        if (s[i] == '"') return i + 1
+                        i++
+                    }
+                    -1
+                }
+                '{', '[' -> {
+                    val open = s[start]
+                    val close = if (open == '{') '}' else ']'
+                    var depth = 0
+                    var inStr = false
+                    var i = start
+                    while (i < s.length) {
+                        val ch = s[i]
+                        if (inStr) {
+                            if (ch == '\\') { i += 2; continue }
+                            if (ch == '"') inStr = false
+                        } else {
+                            when (ch) {
+                                '"' -> inStr = true
+                                open -> depth++
+                                close -> {
+                                    depth--
+                                    if (depth == 0) return i + 1
+                                }
+                            }
+                        }
+                        i++
+                    }
+                    -1
+                }
+                else -> readJsonPrimitive(s, start).second
+            }
+        }
     }
 }

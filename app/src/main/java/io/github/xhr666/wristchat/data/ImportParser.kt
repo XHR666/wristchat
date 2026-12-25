@@ -15,10 +15,9 @@ object ImportParser {
 
     fun parse(file: File, fileName: String): ParseResult {
         return try {
-            val text = file.readText(Charsets.UTF_8)
             when {
-                fileName.endsWith(".zip") -> parseChatboxZip(file)
-                else -> parseString(text, fileName)
+                fileName.endsWith(".zip", ignoreCase = true) -> parseChatboxZip(file)
+                else -> parseString(file.readText(Charsets.UTF_8), fileName)
             }
         } catch (e: Exception) {
             ParseResult.Error("解析失败:${e.message}")

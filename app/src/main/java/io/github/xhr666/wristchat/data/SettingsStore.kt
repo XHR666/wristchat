@@ -51,29 +51,44 @@ class SettingsStore(context: Context) {
         get() = providerKey(providerId)
         set(v) { setProviderKey(providerId, v) }
 
+    /** 内存缓存解密后的敏感配置，避免重组与请求路径反复触发 Keystore 解密开销。 */
+    private val keyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    @Volatile private var cachedPlatformToken: String? = null
+    @Volatile private var cachedSyncPin: String? = null
+
     /** 每个服务商各自一把密钥。旧的单密钥记在当前服务商名下。 */
     fun providerKey(id: String): String {
+        keyCache[id]?.let { return it }
         val raw = prefs.getString(KEY_PROVIDER_KEYS, "") ?: ""
-        if (raw.isNotBlank()) {
+        val decoded = if (raw.isNotBlank()) {
             val o = runCatching { org.json.JSONObject(raw) }.getOrNull()
-            if (o != null && o.has(id)) return Crypto.decrypt(o.optString(id))
+            if (o != null && o.has(id)) Crypto.decrypt(o.optString(id)) else null
+        } else null
+        val value = decoded ?: run {
+            val current = prefs.getString(KEY_PROVIDER, PROVIDER_DEEPSEEK) ?: PROVIDER_DEEPSEEK
+            if (id == current) Crypto.decrypt(prefs.getString(KEY_API_KEY, "") ?: "") else ""
         }
-        val current = prefs.getString(KEY_PROVIDER, PROVIDER_DEEPSEEK) ?: PROVIDER_DEEPSEEK
-        if (id == current) return Crypto.decrypt(prefs.getString(KEY_API_KEY, "") ?: "")
-        return ""
+        keyCache[id] = value
+        return value
     }
 
     fun setProviderKey(id: String, value: String) {
+        val clean = value.trim()
+        keyCache[id] = clean
         val o = runCatching { org.json.JSONObject(prefs.getString(KEY_PROVIDER_KEYS, "") ?: "{}") }.getOrElse { org.json.JSONObject() }
-        o.put(id, Crypto.encrypt(value.trim()))
+        o.put(id, Crypto.encrypt(clean))
         val ed = prefs.edit().putString(KEY_PROVIDER_KEYS, o.toString())
-        if (id == providerId) ed.putString(KEY_API_KEY, Crypto.encrypt(value.trim()))
+        if (id == providerId) ed.putString(KEY_API_KEY, Crypto.encrypt(clean))
         ed.save()
     }
 
     var platformToken: String
-        get() = Crypto.decrypt(prefs.getString(KEY_PLATFORM_TOKEN, "") ?: "")
-        set(v) = prefs.edit().putString(KEY_PLATFORM_TOKEN, Crypto.encrypt(v.trim())).save()
+        get() = cachedPlatformToken ?: Crypto.decrypt(prefs.getString(KEY_PLATFORM_TOKEN, "") ?: "").also { cachedPlatformToken = it }
+        set(v) {
+            val clean = v.trim()
+            cachedPlatformToken = clean
+            prefs.edit().putString(KEY_PLATFORM_TOKEN, Crypto.encrypt(clean)).save()
+        }
 
     var baseUrl: String
         get() = prefs.getString(KEY_BASE_URL, "") ?: ""
@@ -359,8 +374,11 @@ class SettingsStore(context: Context) {
 
     // ---- 手机同步 ----
     var syncPin: String
-        get() = Crypto.decrypt(prefs.getString(KEY_SYNC_PIN, "") ?: "")
-        set(v) = prefs.edit().putString(KEY_SYNC_PIN, Crypto.encrypt(v)).save()
+        get() = cachedSyncPin ?: Crypto.decrypt(prefs.getString(KEY_SYNC_PIN, "") ?: "").also { cachedSyncPin = it }
+        set(v) {
+            cachedSyncPin = v
+            prefs.edit().putString(KEY_SYNC_PIN, Crypto.encrypt(v)).save()
+        }
 
     // ---- 本地记账(余额差值) ----
     var versionName: String

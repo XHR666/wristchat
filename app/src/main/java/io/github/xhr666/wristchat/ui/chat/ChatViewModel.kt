@@ -143,11 +143,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadOrCreateSession() {
-        val s = sessionStore.latest() ?: sessionStore.create()
-        _session.value = s
-        seenStamp = sessionStore.diskStamp(s.id)
-        _title.value = s.title
-        refreshDetails()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val s = sessionStore.latest() ?: sessionStore.create()
+            val stamp = sessionStore.diskStamp(s.id)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                _session.value = s
+                seenStamp = stamp
+                _title.value = s.title
+                refreshDetails()
+            }
+        }
     }
 
     /** 全量会话列表(负一屏/删除后刷新):解析放 IO 线程,避免主线程卡顿 */
@@ -177,18 +182,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 负一屏删除会话 */
     fun deleteSession(id: String) {
-        sessionStore.delete(id)
-        refreshSessions()
-        val cur = _session.value
-        if (cur != null && cur.id == id) loadOrCreateSession()
+        val wasCurrent = _session.value?.id == id
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            sessionStore.delete(id)
+            refreshSessions()
+            if (wasCurrent) loadOrCreateSession()
+        }
     }
 
     /** 手动重命名会话 */
     fun renameSession(id: String, title: String) {
-        val s = sessionStore.load(id) ?: return
-        sessionStore.rename(s, title)
-        refreshSessions()
-        if (_session.value?.id == id) _title.value = title
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val s = sessionStore.load(id) ?: return@launch
+            sessionStore.rename(s, title)
+            refreshSessions()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (_session.value?.id == id) {
+                    _session.value?.title = title
+                    _title.value = title
+                }
+            }
+        }
     }
 
     private var draftSaveJob: kotlinx.coroutines.Job? = null
@@ -247,13 +261,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // 已经在一个空的新会话里就不要再建一个(否则会堆出一串空会话)
         val cur = _session.value
         if (cur != null && cur.messages.isEmpty() && cur.title == "新会话") return
-        val s = sessionStore.create()
-        _session.value = s
-        seenStamp = sessionStore.diskStamp(s.id)
-        _title.value = s.title
         clearDraft()
-        refreshSessions()
-        refreshDetails()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val s = sessionStore.create()
+            val stamp = sessionStore.diskStamp(s.id)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                _session.value = s
+                seenStamp = stamp
+                _title.value = s.title
+                refreshSessions()
+                refreshDetails()
+            }
+        }
     }
 
     fun clearMessages() {
@@ -262,11 +281,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             s.totalTokens = 0; s.totalCacheHit = 0; s.totalCacheMiss = 0
             s.totalCompletionTokens = 0; s.totalCost = 0.0; s.totalRequests = 0
             s.compressedCount = 0
-            io.github.xhr666.wristchat.data.Attachments.deleteForSession(getApplication(), s.id)
-            persist(s)
+            val snap = s.copy(messages = mutableListOf())
             _session.value = s
-            refreshSessions()
+            bump()
             refreshDetails()
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                io.github.xhr666.wristchat.data.Attachments.deleteForSession(getApplication(), snap.id)
+                persist(snap)
+                refreshSessions()
+            }
         }
     }
 
@@ -345,8 +368,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushLocal(text: String) {
         val s = _session.value ?: return
         s.messages.add(ChatMessage(role = "assistant", content = text))
-        persist(s)
+        val snap = s.copy(messages = s.messages.toMutableList())
         _session.value = s
+        bump()
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
     }
 
     /** @return true 表示已受理(消息已入队);false 表示被拒绝(此时调用方要保留草稿) */
@@ -425,7 +450,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         reasoningMs = elapsed, serverTools = result.serverToolCalls, citations = result.citations,
                         toolNote = result.toolNote, incomplete = false)
                     sessionStore.reconcile(s)
-                    persist(s)
+                    val snap = s.copy(messages = s.messages.toMutableList())
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
                     bump()
                     _status.value = null
                     if (result.memoryOps.isNotEmpty()) {
@@ -449,7 +475,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val elapsed = if (thinkStart == 0L) savedMsg?.reasoningMs ?: 0L else System.currentTimeMillis() - thinkStart
                     replaceAssistant(s, aiTs, text, reason, savedMsg?.usage, savedMsg?.cost ?: 0.0,
                         reasoningMs = elapsed, toolNote = _liveTool.value.orEmpty(), incomplete = base.isNotBlank())
-                    persist(s)
+                    val snap = s.copy(messages = s.messages.toMutableList())
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
                     bump()
                 }
             }
@@ -535,7 +562,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val cost = (prev?.cost ?: 0.0) + result.cost
                     replaceAssistant(s, last.ts, text, merged, usage, cost, reasoningMs = elapsed, incomplete = false)
-                    persist(s)
+                    val snap = s.copy(messages = s.messages.toMutableList())
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
                     _status.value = null
                 }
                 is ChatResult.Error -> {
@@ -549,7 +577,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     val prev = s.messages.lastOrNull { it.ts == last.ts && it.role == "assistant" }
                     replaceAssistant(s, last.ts, text, reason, prev?.usage, prev?.cost ?: 0.0,
                         reasoningMs = elapsed, incomplete = base.isNotBlank())
-                    persist(s)
+                    val snap = s.copy(messages = s.messages.toMutableList())
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
                 }
             }
             _sending.value = false
@@ -603,7 +632,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val (title, usage) = repo.genTitle(userText, reply)
             if (title.isNotBlank()) {
-                sessionStore.rename(s, title)
+                s.title = title
+                val snap = s.copy(messages = s.messages.toMutableList())
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sessionStore.rename(snap, title) }
                 _title.value = title
                 refreshSessions()
             }
@@ -612,7 +643,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     settings.modelTitle, System.currentTimeMillis() / 1000,
                     u.cacheHit.toLong(), u.cacheMiss.toLong(), u.completionTokens.toLong()
                 )
-                sessionStore.addUsageOnly(s, u, cost)
+                s.totalTokens += u.totalTokens
+                s.totalCacheHit += u.cacheHit
+                s.totalCacheMiss += u.cacheMiss
+                s.totalCompletionTokens += u.completionTokens
+                s.totalRequests += 1
+                s.totalCost += cost
+                val snap = s.copy(messages = s.messages.toMutableList())
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
                 refreshDetails()
             }
         }
@@ -642,7 +680,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         s.messages.add(ChatMessage(role = "system", content = "对话摘要(自动压缩):\n$summary", ts = System.currentTimeMillis()))
         s.messages.addAll(kept)
         s.compressedCount += toCompress.size
-        persist(s)
+        val snap = s.copy(messages = s.messages.toMutableList())
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { persist(snap) }
         _status.value = "📌 已自动压缩 ${toCompress.size} 条消息"
     }
 

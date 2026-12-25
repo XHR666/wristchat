@@ -55,14 +55,25 @@ class SkillStore(private val context: Context) {
     }
 
     fun importFile(displayName: String, content: String): String {
-        val safe = displayName.replace(Regex("[^\\w.\\-]"), "_")
-        val name = if (safe.endsWith(".md") || safe.endsWith(".txt")) safe else "$safe.md"
-        val f = File(dir, name)
-        var finalName = name
-        var i = 1
-        while (f.exists()) { finalName = name.replace(Regex("\\.(md|txt)$"), "_$i.$1"); f.renameTo(File(dir, finalName)); i++ }
+        val existing = dir.listFiles()?.map { it.name }?.toSet().orEmpty()
+        val finalName = nextAvailableName(existing, displayName)
         File(dir, finalName).writeText(content)
         return finalName
+    }
+
+    companion object {
+        /** 生成不与已有文件冲突的新技能文件名，不改名也不覆盖旧文件。 */
+        fun nextAvailableName(existing: Set<String>, displayName: String): String {
+            val safe = displayName.replace(Regex("[^\\w.\\-]"), "_").ifBlank { "skill" }
+            val baseName = if (safe.endsWith(".md") || safe.endsWith(".txt")) safe else "$safe.md"
+            if (baseName !in existing) return baseName
+            val dot = baseName.lastIndexOf('.')
+            val stem = baseName.substring(0, dot)
+            val ext = baseName.substring(dot)
+            var i = 1
+            while ("${stem}_$i$ext" in existing) i++
+            return "${stem}_$i$ext"
+        }
     }
 
     private fun loadEnabled(): Set<String> = try {

@@ -11,21 +11,29 @@ object PinInput {
 }
 
 /**
- * 圆屏安全区计算(233dp 圆,density 2.0):
- * 圆方程 x² + y² = r²,在离圆心 dy 处,可见半宽 = sqrt(r² - dy²),
+ * 圆屏安全区计算：
+ * 圆方程 x² + y² = r²，在离圆心 dy 处可见半宽 = sqrt(r² - dy²)，
  * 水平安全缩进 = r - halfW。同一高度的内容缩进 inset 后即不被圆边裁切。
  */
 object RoundInsets {
 
-    /** 圆屏内容顶边:直径的 12%(heybox Lite 的圆屏页边)。 */
+    data class RoundDialogMetrics(
+        val topPad: Float,
+        val titleInset: Float,
+        val bodyInset: Float,
+        val bottomPad: Float,
+        val actionInset: Float,
+    )
+
+    /** 圆屏内容顶边：直径的 12%。 */
     fun topPad(diameter: Float): Float = diameter * 0.12f
 
-    /** 圆屏内容底边:直径的 8%。 */
+    /** 圆屏内容底边：直径的 8%。 */
     fun bottomPad(diameter: Float): Float = diameter * 0.08f
 
     /**
-     * 在距顶部 y 处,内容左右要收进圆里的距离。
-     * 半径按宽高里较小的一边,和手表的圆屏一致。
+     * 在距顶部 y 处，内容左右要收进圆里的距离。
+     * 半径按宽高里较小的一边，和手表的圆屏一致。
      */
     fun chordInset(containerW: Float, containerH: Float, yFromTop: Float): Float {
         val r = min(containerW, containerH) / 2f
@@ -48,14 +56,40 @@ object RoundInsets {
 
     /**
      * 长条在某一高度上的左右留白。
-     * 宽度由更靠近圆边的那一条边决定，两端才落在圆上，而不是整页缩成一个内接矩形。
-     * 屏幕中间的弦更宽，弧和矩形之间的区域可以显示内容。
+     * 宽度由更靠近圆边的那一条边决定，两端才落在圆内，而不是整页缩成一个内接矩形。
      */
     fun barInset(diameter: Float, itemTop: Float, itemBottom: Float): Float {
         if (diameter <= 0f) return 0f
         val top = chordInset(diameter, diameter, itemTop.coerceIn(0f, diameter))
         val bottom = chordInset(diameter, diameter, itemBottom.coerceIn(0f, diameter))
         return maxOf(top, bottom)
+    }
+
+    /** 顶栏安全水平内缩：同时覆盖顶栏上沿与下沿，避免标题和返回按钮被上圆弧裁切。 */
+    fun headerInset(diameter: Float, topPad: Float, headerHeight: Float): Float {
+        if (diameter <= 0f) return 0f
+        val yTop = (topPad + 4f).coerceIn(0f, diameter)
+        val yBottom = (topPad + headerHeight - 4f).coerceIn(yTop, diameter)
+        return barInset(diameter, yTop, yBottom)
+    }
+
+    /** 底栏安全水平内缩：按底栏下沿圆弧计算，确保输入条与底部按钮不被下圆弧切角。 */
+    fun bottomBarInset(diameter: Float, bottomMargin: Float, barHeight: Float): Float {
+        if (diameter <= 0f) return 0f
+        val yBottom = (diameter - bottomMargin - 4f).coerceIn(0f, diameter)
+        val yTop = (diameter - bottomMargin - barHeight).coerceIn(0f, yBottom)
+        return barInset(diameter, yTop, yBottom) + 2f
+    }
+
+    /** 全圆弹窗几何：标题贴上弧、正文充分利用中段弦宽、操作按钮贴下弧，不再在圆屏里套方块。 */
+    fun roundDialogLayout(diameter: Float): RoundDialogMetrics {
+        if (diameter <= 0f) return RoundDialogMetrics(0f, 0f, 0f, 0f, 0f)
+        val top = diameter * 0.085f
+        val titleInset = barInset(diameter, top + 2f, top + 30f) + 4f
+        val bodyInset = barInset(diameter, diameter * 0.24f, diameter * 0.76f) + 4f
+        val bottom = diameter * 0.065f
+        val actionInset = barInset(diameter, diameter - bottom - 36f, diameter - bottom - 4f) + 4f
+        return RoundDialogMetrics(top, titleInset, bodyInset, bottom, actionInset)
     }
 
     /** 弹窗卡片的宽和高。卡片四角落在圆上，不再把矩形伸出圆外再靠圆角藏起来。 */

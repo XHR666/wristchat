@@ -34,15 +34,19 @@ fun LogViewerScreen(title: String, load: suspend () -> String, onBack: () -> Uni
         scrollIndicator = listState) {
         val t = text
         when {
-            t == null -> Text("读取中…", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
-            t.isBlank() -> Text("(空)", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+            t == null -> Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text("读取中…", color = c.hint, fontSize = 12.sp)
+            }
+            t.isBlank() -> Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Text("(空)", color = c.hint, fontSize = 12.sp)
+            }
             else -> {
                 // 按 "=== ..." 头切分条目(ANR/崩溃一次一条),整条为单位、最新的条目排最上面
                 val entries = remember(t) { splitLogEntries(t) }
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = LocalRoundBottom.current),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 22.dp),
+                    contentPadding = PaddingValues(top = 14.dp, bottom = LocalListBottomPad.current),
                 ) {
                     items(entries.size) { i ->
                         val e = entries[i]

@@ -1,10 +1,10 @@
 package io.github.xhr666.wristchat.ui
 
 /**
- * 右侧短弧。几何跟腕上星语 y.p.onDraw 一致:
- * 0° 在 3 点钟,顺时针为正;轨道从 -22° 扫 44°,贴着圆边。
- * 滑块长度 = 可见像素 / 内容总高,位置 = 已滚像素 / 可滚像素。
- * 内容没有高出视口就不画。不能用「条目数 ≤ 可见条数」来判断,一条比屏幕高的消息会被当成不用滑。
+ * 右侧贴圆边短弧滚动条几何：
+ * 0° 在 3 点钟，顺时针为正；轨道从 -22° 扫 44°，贴着圆边。
+ * 滑块长度 = 可见像素 / 内容总高，位置 = 已滚像素 / 可滚像素。
+ * 内容没有高出视口就不画；不能仅用条目数判断，单条超屏消息也需要显示滑块。
  */
 object RimScroll {
     const val TRACK_START = -22f
@@ -20,8 +20,8 @@ object RimScroll {
     }
 
     /**
-     * 与 y.p 相同:extent≤0 或 range≤extent 时不画。
-     * fromEnd 用于倒序列表(聊天最新一条在下):滚动偏移为 0 时滑块在轨道下端。
+     * extent <= 0 或 range <= extent 时不画。
+     * fromEnd 用于倒序列表（聊天最新一条在下）：滚动偏移为 0 时滑块在轨道下端。
      */
     fun fromScroll(offset: Float, extent: Float, range: Float, fromEnd: Boolean = false): Pair<Float, Float>? {
         if (extent <= 0f || range <= extent) return null

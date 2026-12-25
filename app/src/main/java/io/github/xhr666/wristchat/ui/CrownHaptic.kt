@@ -27,10 +27,9 @@ object CrownTick {
 }
 
 /**
- * 表冠刻度震动。
- * getScrollTick() 在这块表上是 12，也就是手势开始。交给 View.performHapticFeedback 之后，
- * 系统把随后的表冠事件当成手势接走，列表就只剩震动、不再滚动。
- * Wear 的滚动刻度是 CLOCK_TICK。旧版 OPPO 波形 302、强度 2，连着打会变成持续的强震。
+ * 表冠刻度震动：
+ * 部分手表系统上 GESTURE_START(12) 传入 performHapticFeedback 会触发手势拦截导致列表停止滚动，
+ * 且高频强震动波形会影响手感，因此统一使用轻快的 CLOCK_TICK。
  */
 object CrownHaptic {
     const val GESTURE_START = 12

@@ -90,16 +90,29 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
         out.sortedByDescending { it.date }
     }
 
-    LaunchedEffect(Unit) { items = scan(); loading = false; sizeInfo = "${items.size} 张" }
-    // 实时刷新:每 2 秒重扫一次(相册页停留期间)
-    LaunchedEffect(nonce) {
-        while (true) {
-            kotlinx.coroutines.delay(2000)
-            val fresh = scan()
-            if (fresh.size != items.size || fresh.firstOrNull()?.date != items.firstOrNull()?.date) {
-                items = fresh
-                sizeInfo = "${fresh.size} 张"
+    // 仅在打开、手动刷新或媒体库实际变化时扫描（取消每 2 秒空转轮询省电）
+    LaunchedEffect(nonce, granted) {
+        val fresh = scan()
+        items = fresh
+        loading = false
+        sizeInfo = "${fresh.size} 张"
+    }
+    DisposableEffect(granted) {
+        if (!granted) return@DisposableEffect onDispose {}
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val bump = Runnable { nonce++ }
+        val observer = object : android.database.ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                handler.removeCallbacks(bump)
+                handler.postDelayed(bump, 400L)
             }
+        }
+        runCatching {
+            ctx.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
+        }
+        onDispose {
+            handler.removeCallbacks(bump)
+            runCatching { ctx.contentResolver.unregisterContentObserver(observer) }
         }
     }
 
@@ -114,27 +127,33 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
         ) {
             Column(Modifier.fillMaxSize()) {
             if (needPerm && items.isEmpty()) {
-                Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
                     Text("需要「读取照片」权限才能显示手表里的截图/照片", color = c.hint, fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     SmallAction("去授权") { permLauncher.launch(permName) }
                 }
             } else if (loading) {
-                Text("扫描中…", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(16.dp))
+                Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
+                    Text("扫描中…", color = c.hint, fontSize = 12.sp)
+                }
             } else if (items.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
                     Text("没有找到图片\n(手表截图/照片或应用目录里的图片)", color = c.hint, fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    // weight(1f):把剩余高度给网格,底部"完成"按钮才有位置(原来 fillMaxSize 会把它挤没)
+                    // weight(1f):把剩余高度给网格,底部"完成"按钮才有位置
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(
-                        start = 10.dp, end = 10.dp,
-                        top = 6.dp, bottom = LocalListBottomPad.current,
+                        start = 18.dp, end = 18.dp,
+                        top = 14.dp, bottom = LocalListBottomPad.current,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -146,10 +165,12 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
                         }
                     }
                 }
-                // 多选:底部"完成(N)"
+                // 多选:底部"完成(N)"按圆屏下弧安全居中
                 if (selected.isNotEmpty()) {
-                    // 固定高度放底部居中:圆屏底部中间是可见的
-                    Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(bottom = 14.dp, top = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         SmallAction("完成(${selected.size})") { onPickMany(selected.toList()) }
                     }
                 }

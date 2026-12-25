@@ -77,6 +77,7 @@ object LatexBodies {
         s = braceFrac(s)
         s = stripSetup(s)
         s = replaceCe(s)
+        s = replacePu(s)
         s = replaceSi(s)
         s = tables(s)
         s = restoreCode(s, codes)
@@ -127,7 +128,7 @@ object LatexBodies {
         }
 
     private fun isLatexFence(lang: String, inner: String): Boolean {
-        if (lang in setOf("latex", "tex", "tikz", "math")) return true
+        if (lang in setOf("latex", "tex", "tikz", "math", "pgfplots", "chemfig", "tikzcd", "tikz-cd", "circuitikz")) return true
         if (lang.isNotEmpty()) return false
         val t = inner.trimStart()
         return t.startsWith("\\documentclass") || t.startsWith("\\begin{") ||
@@ -250,12 +251,55 @@ object LatexBodies {
         return s
     }
 
-    /** `\ce{2H2O}` 收成公式库能画的下标。 */
-    fun chem(body: String): String {
-        val arrow = body.replace("->", "\\rightarrow").replace("<-", "\\leftarrow")
-        return Regex("""([A-Za-z\)])(\d+)""").replace(arrow) { m ->
-            "${m.groupValues[1]}_{${m.groupValues[2]}}"
+    /** `\ce{2H2O}` 与完整 mhchem 化学式收成公式库可稳定绘制的 LaTeX。 */
+    fun chem(body: String): String = MhChem.formatCe(body)
+
+    /** 展开 `\pu{...}` 物理量与单位（行内包 `$...$`，公式内直接替换）。 */
+    fun replacePu(src: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var math = 0
+        while (i < src.length) {
+            if (src.startsWith("\\pu{", i)) {
+                val brace = readBrace(src, i + 3)
+                if (brace == null) {
+                    out.append(src[i])
+                    i++
+                    continue
+                }
+                val body = MhChem.formatPu(brace.first)
+                if (math == 0) out.append('$').append(body).append('$') else out.append(body)
+                i = brace.second
+                continue
+            }
+            if (src.startsWith("$$", i)) {
+                math = if (math == 0) 2 else 0
+                out.append("$$")
+                i += 2
+                continue
+            }
+            if (src.startsWith("\\[", i) || src.startsWith("\\(", i)) {
+                math++
+                out.append(src, i, i + 2)
+                i += 2
+                continue
+            }
+            if (src.startsWith("\\]", i) || src.startsWith("\\)", i)) {
+                if (math > 0) math--
+                out.append(src, i, i + 2)
+                i += 2
+                continue
+            }
+            if (src[i] == '$') {
+                math = if (math == 0) 1 else math - 1
+                out.append('$')
+                i++
+                continue
+            }
+            out.append(src[i])
+            i++
         }
+        return out.toString()
     }
 
     /**
@@ -310,8 +354,12 @@ object LatexBodies {
         return out.toString()
     }
 
-    fun inlineCe(src: String): String =
-        Regex("""\\ce\{([^{}]*)\}""").replace(src) { chem(it.groupValues[1]) }
+    fun inlineCe(src: String): String {
+        var s = src
+        s = rewriteBraced(s, "ce") { chem(it) }
+        s = rewriteBraced(s, "pu") { MhChem.formatPu(it) }
+        return s
+    }
 
     fun isScaffold(line: String): Boolean {
         if (line.startsWith("%")) return true

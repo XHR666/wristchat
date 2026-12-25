@@ -25,7 +25,7 @@ fun LockScreen(settings: SettingsStore, onUnlocked: () -> Unit) {
     var input by remember { mutableStateOf("") }
     var hint by remember { mutableStateOf("请输入密码") }
     var lockedUntil by remember { mutableStateOf(0L) }
-    // 缓存重置通道标记,避免锁定倒计时期间每秒读 SP(M12)
+    // 缓存重置通道标记,避免锁定倒计时期间每秒读存储
     var pendingReset by remember { mutableStateOf(settings.pendingReset0000) }
 
     fun check(pin: String) {
@@ -79,20 +79,20 @@ fun LockScreen(settings: SettingsStore, onUnlocked: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val diameter = minOf(maxWidth.value, maxHeight.value)
         val key = LockPad.keyDp(diameter).dp
-        val pad = (diameter * 0.04f).dp
+        val pad = (diameter * 0.055f).dp
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(pad),
+                .padding(horizontal = pad, vertical = pad),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-        Text("WristChat", color = c.text, fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-        Spacer(Modifier.height(4.dp))
-        Text(input.padEnd(4).replace(" ", "●").take(4), color = c.text, fontSize = 18.sp, letterSpacing = androidx.compose.ui.unit.TextUnit(6f, androidx.compose.ui.unit.TextUnitType.Sp))
+        Text("WristChat", color = c.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Spacer(Modifier.height(3.dp))
+        Text(input.padEnd(4).replace(" ", "●").take(4), color = c.text, fontSize = 17.sp, letterSpacing = androidx.compose.ui.unit.TextUnit(6f, androidx.compose.ui.unit.TextUnitType.Sp))
         Spacer(Modifier.height(2.dp))
-        Text(hint, color = c.hint, fontSize = 11.sp)
-        Spacer(Modifier.height(6.dp))
+        Text(hint, color = c.hint, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 1)
+        Spacer(Modifier.height(5.dp))
         val keys = listOf("1","2","3","4","5","6","7","8","9","","0","⌫")
         keys.chunked(3).forEach { rowKeys ->
             Row {

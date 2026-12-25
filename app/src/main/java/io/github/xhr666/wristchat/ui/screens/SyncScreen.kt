@@ -77,51 +77,71 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
         }
     }
 
-    // 圆屏:顶部返回键要按该高度的弦宽内缩,否则会落在圆外(看不到)
+    // 圆屏:顶栏按上沿弦宽内缩，中段与底部按钮留足圆屏底部滚入中线空间
     val scroll = androidx.compose.foundation.rememberScrollState()
     RotaryScroll(scroll, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, false))
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
     val w = maxWidth
     val h = maxHeight
-    val topInset = roundInset(w, h, 10.dp + 20.dp)
+    val diameter = minOf(w.value, h.value)
+    val topPad = 18.dp
+    val headerInset = io.github.xhr666.wristchat.ui.common.RoundInsets.headerInset(diameter, topPad.value, 36f).dp
+    val bottomSafe = (h * 0.24f).coerceAtLeast(52.dp)
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(start = topInset, end = topInset, top = 10.dp, bottom = 10.dp)
+            .padding(top = topPad, bottom = bottomSafe)
             .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().height(36.dp).padding(horizontal = headerInset + 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SmallAction("‹") { onClose() }
             Text("手机同步", color = c.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-            Spacer(Modifier.width(40.dp))
+            Spacer(Modifier.width(30.dp))
         }
         Spacer(Modifier.height(6.dp))
-        Text(status, color = c.hint, fontSize = 12.sp, textAlign = TextAlign.Center)
-        qr?.let {
-            Image(
-                bitmap = it.asImageBitmap(), contentDescription = "二维码",
-                modifier = Modifier
-                    .size(170.dp)
-                    .padding(6.dp)
-                    .background(Color.White),
-            )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(status, color = c.hint, fontSize = 12.sp, textAlign = TextAlign.Center)
+            qr?.let {
+                Image(
+                    bitmap = it.asImageBitmap(), contentDescription = "二维码",
+                    modifier = Modifier
+                        .size(146.dp)
+                        .padding(6.dp)
+                        .background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(4.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(url, color = c.text, fontSize = 11.sp, textAlign = TextAlign.Center)
+            Text("密钥:${settings.syncPin}", color = c.text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text("手机需与手表同一网络;打开网页先输入密钥", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
+            Text("日志:连上后网页底部「打开日志页」(崩溃/卡死/运行日志)", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                androidx.compose.material3.TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("sync", "$url\nPIN:${settings.syncPin}"))
+                }) { Text("复制地址", color = c.accent, fontSize = 12.sp) }
+                androidx.compose.material3.TextButton(onClick = { onClose() }) { Text("停止并返回", color = c.accent, fontSize = 12.sp) }
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(url, color = c.text, fontSize = 11.sp, textAlign = TextAlign.Center)
-        Text("密钥:${settings.syncPin}", color = c.text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-        Text("手机需与手表同一网络;打开网页先输入密钥", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
-        Text("日志:连上后网页底部「打开日志页」(崩溃/卡死/运行日志)", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Row {
-            androidx.compose.material3.TextButton(onClick = {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("sync", "$url\nPIN:${settings.syncPin}"))
-            }) { Text("复制地址", color = c.accent, fontSize = 12.sp) }
-            androidx.compose.material3.TextButton(onClick = { onClose() }) { Text("停止并返回", color = c.accent, fontSize = 12.sp) }
-        }
+    }
+    if (scroll.maxValue > 0) {
+        val vp = scroll.viewportSize.toFloat().coerceAtLeast(1f)
+        val arc = io.github.xhr666.wristchat.ui.RimScroll.fromScroll(scroll.value.toFloat(), vp, scroll.maxValue.toFloat() + vp)
+        if (arc != null) io.github.xhr666.wristchat.ui.RimArc(arc.first, arc.second)
+    }
     }
     }
 }

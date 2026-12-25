@@ -55,6 +55,7 @@ import io.github.xhr666.wristchat.ui.*
 import io.github.xhr666.wristchat.ui.chat.ChatViewModel
 import io.github.xhr666.wristchat.ui.chat.RichText
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.repeatOnLifecycle
 import io.noties.markwon.Markwon
 import kotlinx.coroutines.launch
 
@@ -79,12 +80,18 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val liveReason by vm.liveReason.observeAsState("")
     val liveTool by vm.liveTool.observeAsState("")
     val thinkStart by vm.thinkStartMs.observeAsState(0L)
-    val messages = remember(frame, session) { session?.messages?.toList() ?: emptyList() }
+    val sending by vm.sending.observeAsState(false)
+    val totalCount = remember(frame, session) { session?.messages?.size ?: 0 }
     // Markwon 全屏共享一份,避免每条消息各自初始化插件链(内存/耗时)
     val screenCtx = LocalContext.current
     val markwon = remember { Markwon.create(screenCtx) }
     // 列表倒序:第 0 项就是最后一条,打开时已经在底部,不会从顶上滚下来。
     val sessionId = session?.id
+    var visibleLimit by remember(sessionId) { mutableIntStateOf(io.github.xhr666.wristchat.data.MessageWindow.INITIAL) }
+    val visibleReversed = remember(frame, session, visibleLimit) {
+        io.github.xhr666.wristchat.data.MessageWindow.sliceLatestReversed(session?.messages, visibleLimit)
+    }
+    val hiddenOlder = io.github.xhr666.wristchat.data.MessageWindow.hiddenCount(totalCount, visibleLimit)
     val listState = remember(sessionId) { androidx.compose.foundation.lazy.LazyListState(0, 0) }
     var stickToEnd by remember(sessionId) { mutableStateOf(true) }
     // 跟底的那一下自己也会改滚动位置。这段时间不能当成用户往上翻。
@@ -92,26 +99,31 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     fun atBottom() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
     LaunchedEffect(sessionId, listState) {
         androidx.compose.runtime.snapshotFlow {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset to listState.isScrollInProgress
-        }.collect {
+            Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, listState.isScrollInProgress)
+        }.collect { (firstIdx, _, inProgress) ->
             if (following) return@collect
             // 还停在最后一条、但已经往上翻进这条消息里面时,下标仍是 0。
             // 只看下标的话,流式输出会继续把画面拽回底部。
             if (!atBottom()) stickToEnd = false
-            else if (!listState.isScrollInProgress) stickToEnd = true
+            else if (!inProgress) stickToEnd = true
+            // 滚近已加载窗口顶端时自动向前扩容一批历史消息
+            val total = session?.messages?.size ?: 0
+            if (visibleLimit < total && firstIdx >= (visibleLimit - 5).coerceAtLeast(1)) {
+                visibleLimit = io.github.xhr666.wristchat.data.MessageWindow.expand(visibleLimit, total)
+            }
         }
     }
-    LaunchedEffect(sessionId, currentPage) {
-        if (currentPage != 1) return@LaunchedEffect
-        kotlinx.coroutines.delay(3000)
-        while (true) {
+    // 进入聊天页、切回前台或单轮生成结束时补齐磁盘状态，取消空闲 3 秒轮询省电
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(sessionId, currentPage, sending, lifecycleOwner) {
+        if (currentPage != 1 || sending) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             vm.catchUpFromDisk()
-            kotlinx.coroutines.delay(3000)
         }
     }
-    val tailMark = messages.lastOrNull()?.let { it.content.length + it.reasoning.length } ?: 0
+    val tailMark = visibleReversed.firstOrNull()?.let { it.content.length + it.reasoning.length } ?: 0
     LaunchedEffect(sessionId, tailMark, settings.autoScroll, stickToEnd) {
-        if (!settings.autoScroll || !stickToEnd || messages.isEmpty() || !atBottom()) return@LaunchedEffect
+        if (!settings.autoScroll || !stickToEnd || visibleReversed.isEmpty() || !atBottom()) return@LaunchedEffect
         if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) return@LaunchedEffect
         kotlinx.coroutines.delay(48)
         if (!stickToEnd) return@LaunchedEffect
@@ -142,36 +154,49 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
             SmallAction("⟳") { newSessionAsk = true }
         },
     ) {
-        Column(Modifier.fillMaxSize().padding(bottom = 10.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        val diameter = minOf(maxWidth.value, maxHeight.value)
+        val quickInset = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(diameter, 64f, 160f).coerceAtLeast(18f).dp
+        val barInset = io.github.xhr666.wristchat.ui.common.RoundInsets.bottomBarInset(diameter, 12f, 40f).dp
+        Column(Modifier.fillMaxSize()) {
             if (quickPanel) {
                 Column(
                     Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = quickInset, vertical = 3.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(c.surface)
-                        .border(1.dp, c.border)
+                        .border(1.dp, c.border, RoundedCornerShape(16.dp))
                         // 限高 + 可滚动:快捷输入再多也不会占满屏幕
-                        .heightIn(max = 150.dp)
+                        .heightIn(max = 140.dp)
                         .verticalScroll(androidx.compose.foundation.rememberScrollState())
                         .padding(vertical = 4.dp),
                 ) {
                     quickInputs.forEachIndexed { i, q ->
                         if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
                         Text(q, color = c.text, fontSize = 13.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { vm.useQuickInput(q); quickPanel = false }
-                                .padding(horizontal = 14.dp, vertical = 9.dp))
+                                .padding(horizontal = 12.dp, vertical = 8.dp))
                     }
-                    if (quickInputs.isEmpty()) Text("暂无快捷输入(设置里添加)", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(14.dp))
+                    if (quickInputs.isEmpty()) Text("暂无快捷输入(设置里添加)", color = c.hint, fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp))
                 }
             }
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = LocalRoundBottom.current),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = LocalRoundBottom.current),
             ) {
-                itemsIndexed(messages.asReversed(), key = { _, m -> "${m.role}-${m.ts}" }) { _, m ->
+                itemsIndexed(
+                    visibleReversed,
+                    key = { _, m -> "${m.role}-${m.ts}" },
+                    contentType = { _, m -> if (m.role == "user") "user" else "ai" },
+                ) { _, m ->
                     MessageItem(
                         m, markwon, settings, listState,
                         streaming = m.ts == streamingTs && streamingTs != 0L,
@@ -181,32 +206,58 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                         liveTool = if (m.ts == streamingTs && streamingTs != 0L) liveTool else null,
                     )
                 }
+                if (hiddenOlder > 0) {
+                    item(key = "load_older", contentType = "footer") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                "加载更早消息（还有 $hiddenOlder 条）",
+                                color = c.accent,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(c.surface)
+                                    .border(1.dp, c.border, RoundedCornerShape(50))
+                                    .clickable {
+                                        visibleLimit = io.github.xhr666.wristchat.data.MessageWindow.expand(visibleLimit, totalCount)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
             }
-            val sending by vm.sending.observeAsState(false)
-            val tail = messages.lastOrNull()
+            val tail = visibleReversed.firstOrNull()
             if (!sending && tail != null && tail.role == "assistant" && tail.incomplete) {
-                Text("继续生成", color = c.accent, fontSize = 13.sp,
+                Text("继续生成", color = c.accent, fontSize = 12.sp,
                     modifier = Modifier
-                        .padding(start = 46.dp, bottom = 4.dp)
-                        .clickable { vm.continueLast() })
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(c.surface)
+                        .border(1.dp, c.border, RoundedCornerShape(50))
+                        .clickable { vm.continueLast() }
+                        .padding(horizontal = 12.dp, vertical = 4.dp))
             }
             val draft by vm.draft.observeAsState("")
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 46.dp, end = 46.dp, bottom = 8.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .padding(start = barInset, end = barInset, bottom = 12.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(c.surface)
-                    .border(1.dp, c.border, RoundedCornerShape(12.dp))
+                    .border(1.dp, c.border, RoundedCornerShape(20.dp))
                     .clickable { fullscreenInput = true }
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(draft.ifEmpty { "输入消息…" },
                     color = if (draft.isBlank()) c.hint else c.text,
-                    fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                Text("➤", color = c.accent, fontSize = 18.sp)
+                    fontSize = 13.sp, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Text("➤", color = c.accent, fontSize = 17.sp)
             }
+        }
         }
         RotaryList(listState, enabled = currentPage == 1, sign = -1)
     }
@@ -456,11 +507,43 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
         Text(shown, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
         return
     }
+    if (isPlainTextFastPath(shown)) {
+        PlainComposeText(shown, color, settings)
+        return
+    }
+    val bubbleInnerDp = if (isUser) 152.dp else 180.dp
     if (!settings.latexEnabled) {
         MdPieces(shown, color, markwon, settings, text)
         return
     }
-    DocumentBody(shown, color, markwon, settings, text)
+    DocumentBody(shown, color, markwon, settings, text, bubbleInnerDp)
+}
+
+/** 不含任何 Markdown 标记、公式分隔符、SVG 或盒绘字符时，直接走 Compose 原生 Text（免 AndroidView 与解析开销）。 */
+private fun isPlainTextFastPath(text: String): Boolean {
+    if (text.isEmpty()) return true
+    for (ch in text) {
+        if (ch in "`*_#$\\|<>[]~" || ch.code in 0x2500..0x259F || ch.code in 0x2800..0x28FF) return false
+    }
+    if (text.contains("- ") || text.contains("1. ")) return false
+    return true
+}
+
+@Composable
+private fun PlainComposeText(text: String, color: Int, settings: SettingsStore) {
+    val align = when (settings.textAlignMode) {
+        "center" -> androidx.compose.ui.text.style.TextAlign.Center
+        "right" -> androidx.compose.ui.text.style.TextAlign.End
+        else -> androidx.compose.ui.text.style.TextAlign.Start
+    }
+    Text(
+        text = text,
+        color = Color(color),
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        fontFamily = chatFamily(settings.chatFont),
+        textAlign = align,
+    )
 }
 
 private fun chatFamily(id: String): FontFamily = when (ChatFont.normalize(id)) {
@@ -476,16 +559,24 @@ private fun chatTypeface(id: String): android.graphics.Typeface = when (ChatFont
 }
 
 @Composable
-private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String, depth: Int = 0) {
+private fun DocumentBody(
+    text: String,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    raw: String,
+    maxWidthDp: androidx.compose.ui.unit.Dp,
+    depth: Int = 0,
+) {
     val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
-        LaidText(text, color, markwon, settings, raw, depth)
+        LaidText(text, color, markwon, settings, raw, maxWidthDp, depth)
         return
     }
     Column(Modifier.fillMaxWidth()) {
         parts.forEach { seg ->
             when (seg) {
-                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw, depth)
+                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw, maxWidthDp, depth)
                 is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, latex = true)
             }
         }
@@ -493,35 +584,58 @@ private fun DocumentBody(text: String, color: Int, markwon: Markwon, settings: S
 }
 
 @Composable
-private fun LaidText(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String, depth: Int = 0) {
+private fun LaidText(
+    text: String,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    raw: String,
+    maxWidthDp: androidx.compose.ui.unit.Dp,
+    depth: Int = 0,
+) {
     val c = LocalWrist.current
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val doc = remember(text) { RichDoc.parse(text, streaming = false) }
-    if (doc.nodes.isEmpty() && doc.pending.isEmpty()) {
-        if (text.isNotBlank()) Text(text, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
+    if (isPlainTextFastPath(text)) {
+        PlainComposeText(text, color, settings)
         return
     }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val availPx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(1)
-        val inlineMaxPx = (availPx * 92 / 100).coerceAtLeast(1)
-        val inlineTextPx = with(density) { 14.sp.toPx() }
-        val blocks = remember(doc, color, inlineTextPx, inlineMaxPx) {
-            RichDoc.layoutForWidth(doc.nodes, inlineMaxPx) { body ->
-                RichText.image(ctx, body, color, inlineTextPx)?.width
+    val availPx = with(density) { maxWidthDp.toPx() }.toInt().coerceAtLeast(1)
+    val inlineMaxPx = (availPx * 92 / 100).coerceAtLeast(1)
+    val inlineTextPx = with(density) { 14.sp.toPx() }
+    val layoutKey = remember(text, color, inlineTextPx, inlineMaxPx) {
+        RichText.layoutKey(text, color, inlineTextPx, inlineMaxPx)
+    }
+    val cached = remember(layoutKey) { RichText.cachedLayout(layoutKey) }
+    val layoutState by produceState(initialValue = cached, key1 = layoutKey) {
+        if (value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                RichText.computeLayout(ctx, text, color, inlineTextPx, inlineMaxPx)
             }
         }
-        Column(Modifier.fillMaxWidth()) {
-            blocks.forEach { block ->
-                when (block) {
-                    is RichDoc.RenderBlock.Paragraph -> RichParagraphBlock(block, color, markwon, settings, raw, inlineTextPx)
-                    is RichDoc.RenderBlock.WideMath -> MathBlock(block.body, color)
-                    is RichDoc.RenderBlock.Box -> RichBoxBlock(block.title, block.content, color, markwon, settings, depth)
-                }
+    }
+    val ready = layoutState
+    if (ready == null) {
+        if (text.isNotBlank()) PlainComposeText(text, color, settings)
+        return
+    }
+    val (blocks, pending) = ready
+    if (blocks.isEmpty() && pending.isEmpty()) {
+        if (text.isNotBlank()) PlainComposeText(text, color, settings)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        blocks.forEach { block ->
+            when (block) {
+                is RichDoc.RenderBlock.Paragraph -> RichParagraphBlock(block, color, markwon, settings, raw, inlineTextPx)
+                is RichDoc.RenderBlock.WideMath -> MathBlock(block.body, color)
+                is RichDoc.RenderBlock.Box -> RichBoxBlock(block.title, block.content, color, markwon, settings, (maxWidthDp - 18.dp).coerceAtLeast(80.dp), depth)
+                is RichDoc.RenderBlock.Code -> CodeScrollBlock(block, color, settings)
+                is RichDoc.RenderBlock.Diagram -> DiagramBlock(block.kind, block.source, color, settings)
             }
-            if (doc.pending.isNotEmpty()) {
-                Text(doc.pending, color = c.text, fontSize = 14.sp, lineHeight = 18.sp, fontFamily = chatFamily(settings.chatFont))
-            }
+        }
+        if (pending.isNotEmpty()) {
+            PlainComposeText(pending, color, settings)
         }
     }
 }
@@ -533,6 +647,7 @@ private fun RichBoxBlock(
     color: Int,
     markwon: Markwon,
     settings: SettingsStore,
+    innerWidthDp: androidx.compose.ui.unit.Dp,
     depth: Int,
 ) {
     Column(
@@ -552,7 +667,7 @@ private fun RichBoxBlock(
             )
         }
         if (depth < 2) {
-            DocumentBody(content, color, markwon, settings, content, depth = depth + 1)
+            DocumentBody(content, color, markwon, settings, content, innerWidthDp, depth = depth + 1)
         } else {
             MdBlock(content, color, markwon, settings, content)
         }
@@ -578,9 +693,11 @@ private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: Setti
 private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: Markwon, color: Int, latex: Boolean = false) {
     val c = LocalWrist.current
     val cols = table.header.size
-    val widths = (0 until cols).map { col ->
-        val texts = listOf(table.header.getOrElse(col) { "" }) + table.rows.map { it.getOrElse(col) { "" } }
-        (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 220).dp
+    val widths = remember(table) {
+        (0 until cols).map { col ->
+            val texts = listOf(table.header.getOrElse(col) { "" }) + table.rows.map { it.getOrElse(col) { "" } }
+            (texts.maxOf { it.length }.coerceAtLeast(1) * 11).coerceIn(48, 220).dp
+        }
     }
     val scrollState = rememberScrollState()
     Column(
@@ -590,9 +707,9 @@ private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: 
             .horizontalScroll(scrollState)
             .padding(vertical = 4.dp),
     ) {
-        TableRow(table.header, widths, c.border, markwon, settings, color, latex)
+        TableRow(table.header, widths, c.border, markwon, settings, color, latex, header = true)
         table.rows.forEach { row ->
-            TableRow(row, widths, c.border, markwon, settings, color, latex)
+            TableRow(row, widths, c.border, markwon, settings, color, latex, header = false)
         }
     }
 }
@@ -606,17 +723,31 @@ private fun TableRow(
     settings: SettingsStore,
     color: Int,
     latex: Boolean,
+    header: Boolean,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         cells.forEachIndexed { i, cell ->
+            val cellW = widths.getOrElse(i) { 64.dp }
             Box(
                 Modifier
-                    .width(widths.getOrElse(i) { 64.dp })
+                    .width(cellW)
                     .border(1.dp, border)
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
-                if (latex) LaidText(cell, color, markwon, settings, cell)
-                else MdBlock(cell, color, markwon, settings, cell)
+                if (isPlainTextFastPath(cell)) {
+                    Text(
+                        text = cell,
+                        color = Color(color),
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = if (header) FontWeight.Bold else FontWeight.Normal,
+                        fontFamily = chatFamily(settings.chatFont),
+                    )
+                } else if (latex) {
+                    LaidText(cell, color, markwon, settings, cell, (cellW - 10.dp).coerceAtLeast(40.dp))
+                } else {
+                    MdBlock(cell, color, markwon, settings, cell)
+                }
             }
         }
     }
@@ -631,17 +762,45 @@ private fun RichParagraphBlock(
     raw: String,
     textPx: Float,
 ) {
-    val ctx = LocalContext.current
-    val spanned = remember(paragraph, color, textPx, markwon) {
-        RichText.renderParagraph(ctx, markwon, paragraph, color, textPx)
+    if (paragraph.inlineFormulas.isEmpty() && isPlainTextFastPath(paragraph.markdown)) {
+        PlainComposeText(paragraph.markdown, color, settings)
+        return
     }
-    SpannedTextBlock(spanned, color, settings, raw)
+    val ctx = LocalContext.current
+    val pKey = remember(paragraph, color, textPx) { RichText.paragraphKey(paragraph, color, textPx) }
+    val cached = remember(pKey) { RichText.cachedParagraph(pKey) }
+    val spanned by produceState(initialValue = cached, key1 = pKey, key2 = markwon) {
+        if (value == null) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                RichText.renderParagraph(ctx, markwon, paragraph, color, textPx)
+            }
+        }
+    }
+    val ready = spanned
+    if (ready != null) {
+        SpannedTextBlock(ready, color, settings, raw)
+    } else {
+        PlainComposeText(paragraph.markdown, color, settings)
+    }
 }
 
 @Composable
 private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
-    val spanned = remember(text, markwon) { markwon.toMarkdown(text) }
-    SpannedTextBlock(spanned, color, settings, raw)
+    if (isPlainTextFastPath(text)) {
+        PlainComposeText(text, color, settings)
+        return
+    }
+    val spanned by produceState<CharSequence?>(initialValue = null, key1 = text, key2 = markwon) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            markwon.toMarkdown(text)
+        }
+    }
+    val ready = spanned
+    if (ready != null) {
+        SpannedTextBlock(ready, color, settings, raw)
+    } else {
+        PlainComposeText(text, color, settings)
+    }
 }
 
 @Composable
@@ -665,6 +824,10 @@ private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: Settin
                 typeface = chatTypeface(settings.chatFont)
             }
         },
+        onReset = { tv ->
+            tv.text = ""
+            tv.tag = null
+        },
         update = { tv ->
             tv.setHorizontallyScrolling(!settings.codeWrap)
             tv.setTextColor(color)
@@ -683,14 +846,107 @@ private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: Settin
 }
 
 @Composable
+private fun DiagramBlock(kind: RichDoc.DiagramKind, source: String, color: Int, settings: SettingsStore) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    val cached = remember(kind, source, color) { RichText.cachedDiagram(kind, source, color) }
+    var failed by remember(kind, source, color) { mutableStateOf(false) }
+    val bmp by produceState(initialValue = cached, key1 = kind, key2 = source, key3 = color) {
+        if (value == null) {
+            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                RichText.diagramBitmap(ctx, kind, source, color)
+            }
+            if (res == null) failed = true else value = res
+        }
+    }
+    val b = bmp
+    if (b != null) {
+        val scrollState = rememberScrollState()
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .horizontalPagerGate(scrollState)
+                .horizontalScroll(scrollState)
+                .padding(vertical = 3.dp),
+        ) {
+            Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = kind.name,
+                modifier = Modifier.size(with(density) { b.width.toDp() }, with(density) { b.height.toDp() }),
+            )
+        }
+    } else if (failed && kind != RichDoc.DiagramKind.PYTHON_PLOT) {
+        CodeScrollBlock(
+            RichDoc.RenderBlock.Code(kind.name.lowercase(), source, isAsciiArt = true),
+            color,
+            settings,
+        )
+    }
+}
+
+@Composable
+private fun CodeScrollBlock(block: RichDoc.RenderBlock.Code, color: Int, settings: SettingsStore) {
+    val c = LocalWrist.current
+    val wrap = !block.isAsciiArt && settings.codeWrap
+    val scrollState = rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+            .background(c.bg.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .border(1.dp, c.border, RoundedCornerShape(8.dp))
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+    ) {
+        if (block.lang.isNotBlank() && block.lang != "unicode" && block.lang != "ascii") {
+            Text(
+                block.lang,
+                color = c.hint,
+                fontSize = 10.sp,
+                modifier = Modifier.padding(bottom = 2.dp),
+            )
+        }
+        val textMod = if (wrap) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .horizontalPagerGate(scrollState)
+                .horizontalScroll(scrollState)
+        }
+        Box(textMod) {
+            Text(
+                text = block.content,
+                color = Color(color),
+                fontSize = if (block.isAsciiArt) 11.sp else 12.sp,
+                lineHeight = if (block.isAsciiArt) 14.sp else 16.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                softWrap = wrap,
+            )
+        }
+    }
+}
+
+@Composable
 private fun MathBlock(body: String, color: Int) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
     val textPx = with(density) { 15.sp.toPx() }
-    val bmp = remember(body, color, textPx) { RichText.image(ctx, body, color, textPx) }
-    if (bmp == null) {
-        val fallback = FormulaText.fallback(body)
-        if (fallback.isNotEmpty()) Text(fallback, color = Color(color), fontSize = 14.sp, lineHeight = 18.sp)
+    val cached = remember(body, color, textPx) { RichText.cachedImage(body, color, textPx) }
+    var failed by remember(body, color, textPx) { mutableStateOf(false) }
+    val bmp by produceState(initialValue = cached, key1 = body, key2 = color, key3 = textPx) {
+        if (value == null) {
+            val res = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                RichText.image(ctx, body, color, textPx)
+            }
+            if (res == null) failed = true else value = res
+        }
+    }
+    val b = bmp
+    if (b == null) {
+        if (failed) {
+            val fallback = FormulaText.fallback(body)
+            if (fallback.isNotEmpty()) Text(fallback, color = Color(color), fontSize = 14.sp, lineHeight = 18.sp)
+        }
         return
     }
     val scrollState = rememberScrollState()
@@ -702,9 +958,9 @@ private fun MathBlock(body: String, color: Int) {
             .padding(vertical = 2.dp),
     ) {
         Image(
-            bitmap = bmp.asImageBitmap(),
+            bitmap = b.asImageBitmap(),
             contentDescription = "公式",
-            modifier = Modifier.size(with(density) { bmp.width.toDp() }, with(density) { bmp.height.toDp() }),
+            modifier = Modifier.size(with(density) { b.width.toDp() }, with(density) { b.height.toDp() }),
         )
     }
 }
@@ -848,13 +1104,14 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
             }
         }
         attachThumb?.let { bmp ->
-            Row(Modifier.fillMaxWidth().height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = editorInset), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.foundation.Image(
                     bitmap = bmp.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.size(38.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                    modifier = Modifier.size(32.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                 )
                 // 多张只显示数量,不堆叠
                 Text("已选 ${attachNames.size} 张图片", color = c.hint, fontSize = 11.sp,
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
                 Text("OCR", color = c.accent, fontSize = 12.sp,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
@@ -867,7 +1124,9 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                 SmallAction("✕") { attachNames = emptyList(); attachThumb = null }
             }
         }
-        hint?.let { Text(it, color = Color(0xFFFFB4A9), fontSize = 11.sp, maxLines = 1) }
+        hint?.let { Text(it, color = Color(0xFFFFB4A9), fontSize = 11.sp, maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = editorInset)) }
         AndroidView(
             modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = editorInset),
             factory = { cx ->

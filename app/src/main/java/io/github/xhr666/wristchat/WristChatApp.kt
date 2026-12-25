@@ -56,15 +56,25 @@ class WristChatApp : Application() {
     @Volatile
     private var mainTick = System.currentTimeMillis()
 
-    /** 应用是否在前台:后台/息屏时不判定 ANR(否则主线程空闲会被误报成卡死) */
+    /** 应用是否在前台:后台/息屏时挂起看门狗线程与心跳，零后台唤醒省电 */
     @Volatile
     var appVisible = false
+    private val watchLock = Object()
     private var visibleBeater: (() -> Unit)? = null
+    private var hiddenStopper: (() -> Unit)? = null
 
-    /** Activity 回到前台时调用:恢复心跳 */
+    /** Activity 回到前台时调用:恢复主线程心跳与看门狗监视 */
     fun onBecameVisible() {
+        mainTick = System.currentTimeMillis()
         appVisible = true
         visibleBeater?.invoke()
+        synchronized(watchLock) { watchLock.notifyAll() }
+    }
+
+    /** Activity 退到后台时调用:停止主线程心跳，看门狗自然进入 wait() 不再唤醒 CPU */
+    fun onBecameHidden() {
+        appVisible = false
+        hiddenStopper?.invoke()
     }
 
     private fun installAnrWatchdog() {
@@ -72,9 +82,15 @@ class WristChatApp : Application() {
         val t = Thread {
             while (true) {
                 try {
+                    synchronized(watchLock) {
+                        while (!appVisible) {
+                            watchLock.wait()
+                        }
+                    }
                     Thread.sleep(4000)
+                    if (!appVisible) continue
                     val stuckMs = System.currentTimeMillis() - mainTick
-                    if (appVisible && stuckMs > 8000) {
+                    if (stuckMs > 8000) {
                         mainTick = System.currentTimeMillis() // 防重复刷
                         val sb = StringBuilder()
                         sb.append("=== ANR suspected, main stuck ~").append(stuckMs).append("ms | ")
@@ -99,16 +115,18 @@ class WristChatApp : Application() {
         }
         t.isDaemon = true
         t.start()
-        // 主线程每 2 秒打一次心跳;卡死则心跳停止,看门狗可感知
-        // 只在可见时打心跳:后台不再每 2 秒唤醒主线程(省电)
         val beat = object : Runnable {
             override fun run() {
                 mainTick = System.currentTimeMillis()
                 if (appVisible) mainHandler.postDelayed(this, 2000)
             }
         }
-        visibleBeater = { if (appVisible) mainHandler.post(beat) }
-        mainHandler.post(beat)
+        visibleBeater = {
+            mainHandler.removeCallbacks(beat)
+            if (appVisible) mainHandler.post(beat)
+        }
+        hiddenStopper = { mainHandler.removeCallbacks(beat) }
+        if (appVisible) mainHandler.post(beat)
     }
 
     /** 未捕获异常写入 filesDir/crash.log(设置→关于→查看崩溃日志) */

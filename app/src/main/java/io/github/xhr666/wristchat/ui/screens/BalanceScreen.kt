@@ -52,25 +52,31 @@ fun BalanceScreen(settings: SettingsStore) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = LocalListBottomPad.current),
+            contentPadding = PaddingValues(
+                start = 20.dp, end = 20.dp,
+                top = LocalListCenterPad.current,
+                bottom = LocalListBottomPad.current,
+            ),
         ) {
             item {
-                val ago = if (updatedMillis <= 0L) "" else {
-                    val sec = ((tick - updatedMillis) / 1000).coerceAtLeast(0)
-                    "更新于 $updated（${sec}秒前）"
+                Column(Modifier.fillMaxWidth().centerFocus()) {
+                    val ago = if (updatedMillis <= 0L) "" else {
+                        val sec = ((tick - updatedMillis) / 1000).coerceAtLeast(0)
+                        "更新于 $updated（${sec}秒前）"
+                    }
+                    if (ago.isNotEmpty()) Text(ago, color = c.hint, fontSize = 11.sp,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), textAlign = TextAlign.Center)
+                    Text(ui?.peakLabel ?: "", color = c.text, fontSize = 12.sp, lineHeight = 16.sp,
+                        modifier = Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(10.dp))
                 }
-                if (ago.isNotEmpty()) Text(ago, color = c.hint, fontSize = 11.sp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp), textAlign = TextAlign.Center)
-                Text(ui?.peakLabel ?: "", color = c.text, fontSize = 12.sp, lineHeight = 16.sp,
-                    modifier = Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(10.dp))
             }
             item {
-                Text(ui?.total ?: "--", color = c.text, fontSize = 42.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp), textAlign = TextAlign.Center)
+                Text(ui?.total ?: "--", color = c.text, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 10.dp), textAlign = TextAlign.Center)
             }
             item {
                 Text(ui?.available ?: "", color = if (ui?.available?.contains("✓") == true) c.accent else c.hint,
-                    fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    fontSize = 12.sp, modifier = Modifier.fillMaxWidth().centerFocus(), textAlign = TextAlign.Center)
             }
             item { Spacer(Modifier.height(8.dp)) }
             item {
@@ -87,7 +93,8 @@ fun BalanceScreen(settings: SettingsStore) {
             }
             item {
                 Text(ui?.hint ?: "", color = c.hint, fontSize = 10.sp, lineHeight = 14.sp,
-                    modifier = Modifier.padding(top = 8.dp))
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 8.dp))
             }
         }
         RotaryList(listState, enabled = LocalCurrentPage.current == 2)

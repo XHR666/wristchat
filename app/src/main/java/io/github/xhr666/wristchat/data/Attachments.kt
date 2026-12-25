@@ -18,6 +18,10 @@ object Attachments {
     const val MAX_SIDE = 1280      // 上传最长边(px)
     const val JPEG_Q = 86
     const val THUMB_PX = 260       // 列表缩略图最长边(px)
+    private val seq = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun uniqueName(sessionId: String): String =
+        "${sessionId}_${System.currentTimeMillis()}_${seq.incrementAndGet()}.jpg"
 
     fun dir(ctx: Context): File = File(ctx.filesDir, "attachments").apply { mkdirs() }
 
@@ -52,7 +56,7 @@ object Attachments {
             scaled.recycle()
             flat.recycle()
 
-            val name = "${sessionId}_${System.currentTimeMillis()}.jpg"
+            val name = uniqueName(sessionId)
             File(dir(ctx), name).writeBytes(out.toByteArray())
             enforceLimit(ctx)
             name
@@ -122,7 +126,7 @@ object Attachments {
             Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(scaled, 0f, 0f, null) }
             flat.compress(Bitmap.CompressFormat.JPEG, JPEG_Q, out)
             scaled.recycle(); flat.recycle()
-            val name = "${sessionId}_${System.currentTimeMillis()}.jpg"
+            val name = uniqueName(sessionId)
             File(dir(ctx), name).writeBytes(out.toByteArray())
             enforceLimit(ctx)
             name

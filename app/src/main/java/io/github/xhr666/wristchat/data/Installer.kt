@@ -45,7 +45,7 @@ object Installer {
             val session = installer.openSession(sessionId)
             var committed = false
             try {
-                // 传实际大小而非 -1:个别 OEM PackageInstaller 不支持未知长度(H18)
+                // 传实际大小而非 -1：部分系统 PackageInstaller 不支持未知长度流
                 val out = session.openWrite("pkg", 0, apk.length())
                 apk.inputStream().use { input ->
                     val buf = ByteArray(64 * 1024)
@@ -69,7 +69,7 @@ object Installer {
                 InstallerResult.Submitted(sessionId)
             } finally {
                 try { session.close() } catch (_: Exception) {}
-                // 未提交则放弃会话,避免残留占用系统 session(H17)
+                // 未提交则放弃会话，避免残留占用系统安装会话配额
                 if (!committed) { try { session.abandon() } catch (_: Exception) {} }
             }
         } catch (e: Exception) {
@@ -78,10 +78,9 @@ object Installer {
     }
 
     /**
-     * 用系统安装器界面安装(与商店类应用一致的做法):
-     * ACTION_VIEW + FileProvider 的 content:// URI → 系统弹出安装确认界面。
-     * 失败再退到 ACTION_INSTALL_PACKAGE,最后才是 PackageInstaller 静默会话。
-     * @return null 表示已成功拉起安装器;否则返回错误文案
+     * 优先调用系统安装器界面（ACTION_VIEW + FileProvider content:// URI）以便展示系统安装确认框，
+     * 失败时退回 ACTION_INSTALL_PACKAGE，最后使用 PackageInstaller 会话安装。
+     * @return null 表示已成功拉起安装器；否则返回错误文案
      */
     fun launchSystemInstaller(ctx: Context, apk: File): String? {
         return try {

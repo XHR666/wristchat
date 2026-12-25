@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import io.github.xhr666.wristchat.WristChatApp
 import io.github.xhr666.wristchat.data.SettingsStore
@@ -92,7 +93,7 @@ fun HomePager(settings: SettingsStore) {
                 state = pagerState,
                 snapAnimationSpec = tween(PageWarm.snapMs()),
             ),
-            userScrollEnabled = !PagerLock.locked,
+            userScrollEnabled = !PagerLock.isLocked,
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             Box(Modifier.fillMaxSize()) {
@@ -108,6 +109,16 @@ fun HomePager(settings: SettingsStore) {
         LaunchedEffect(Unit) {
             withFrameNanos { }
             neighborsReady = true
+        }
+        // 单一共享分钟对齐时钟：仅在前台 STARTED 期间运行，整分刷新，后台零唤醒
+        val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                while (true) {
+                    ClockTicker.refresh()
+                    kotlinx.coroutines.delay(ClockTicker.msUntilNextMinute(System.currentTimeMillis()) + 50L)
+                }
+            }
         }
         // 更新提醒只在空闲后检查,不挡冷启动滑动。通知里不带对话内容。
         LaunchedEffect(Unit) {

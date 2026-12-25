@@ -55,7 +55,7 @@ suspend fun installRelease(
 
 suspend fun doInstall(ctx: Context, target: java.io.File): InstallOutcome {
     if (!Installer.canInstall(ctx)) return InstallOutcome.NeedPermission(target)
-    // 走系统安装器界面(商店应用同款),用户能看到安装确认框
+    // 优先通过系统安装器界面拉起确认框
     val err = Installer.launchSystemInstaller(ctx, target)
     return if (err == null) InstallOutcome.Done("已打开系统安装器,请在手表上确认安装")
     else InstallOutcome.Failed(err)

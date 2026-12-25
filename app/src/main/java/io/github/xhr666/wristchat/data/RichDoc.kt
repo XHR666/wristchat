@@ -9,10 +9,14 @@ package io.github.xhr666.wristchat.data
  * - 含中文 / Markdown / LaTeX 的方框拆成独立富文本方框递归渲染。
  */
 object RichDoc {
+    enum class DiagramKind { TIKZ_CD, CIRCUIT, SVG, MERMAID, DOT, PYTHON_PLOT }
+
     sealed class Node {
         data class Text(val text: String) : Node()
         data class Math(val body: String, val block: Boolean) : Node()
         data class Box(val title: String, val content: String) : Node()
+        data class Code(val lang: String, val content: String, val isAsciiArt: Boolean) : Node()
+        data class Diagram(val kind: DiagramKind, val source: String) : Node()
     }
 
     data class Doc(val nodes: List<Node>, val pending: String)
@@ -23,6 +27,8 @@ object RichDoc {
         data class Paragraph(val markdown: String, val inlineFormulas: List<InlineSlot>) : RenderBlock()
         data class WideMath(val body: String) : RenderBlock()
         data class Box(val title: String, val content: String) : RenderBlock()
+        data class Code(val lang: String, val content: String, val isAsciiArt: Boolean) : RenderBlock()
+        data class Diagram(val kind: DiagramKind, val source: String) : RenderBlock()
     }
 
     private val blockEnvs = listOf(
@@ -96,6 +102,14 @@ object RichDoc {
                 is Node.Box -> {
                     flushParagraph(trimEdges = true)
                     out += RenderBlock.Box(node.title, node.content)
+                }
+                is Node.Code -> {
+                    flushParagraph(trimEdges = true)
+                    out += RenderBlock.Code(node.lang, node.content, node.isAsciiArt)
+                }
+                is Node.Diagram -> {
+                    flushParagraph(trimEdges = true)
+                    out += RenderBlock.Diagram(node.kind, node.source)
                 }
                 is Node.Math -> {
                     val mustBlock = node.block || isDiagramBody(node.body)
@@ -187,13 +201,57 @@ object RichDoc {
         var i = 0
         val n = text.length
         while (i < n) {
-            // 1. 保留围栏代码块原样
+            // 1. 围栏代码块：识别多格式图表、Python 绘图预览、ASCII/Unicode 字符画或宽代码
             if (text.startsWith("```", i)) {
                 val nl = text.indexOf('\n', i + 3)
                 val close = if (nl >= 0) text.indexOf("```", nl + 1) else text.indexOf("```", i + 3)
                 if (close >= 0) {
-                    textBuf.append(text, i, close + 3)
+                    val lang = if (nl >= 0 && nl < close) text.substring(i + 3, nl).trim().lowercase() else ""
+                    val rawInner = if (nl >= 0 && nl < close) text.substring(nl + 1, close) else text.substring(i + 3, close)
+                    val inner = trimEdgeBlankLines(rawInner)
+                    val diagKind = detectFenceDiagram(lang, inner)
+                    if (inner.isNotEmpty() && diagKind != null) {
+                        foundSpecial = true
+                        flushText()
+                        out += Node.Diagram(diagKind, inner)
+                        if (diagKind == DiagramKind.PYTHON_PLOT) {
+                            out += Node.Code(lang.ifEmpty { "python" }, inner, isAsciiArt = false)
+                        }
+                    } else {
+                        val isArt = looksLikeAsciiArt(inner, lang)
+                        val maxWidth = inner.lineSequence().maxOfOrNull { visualLineWidth(it) } ?: 0
+                        if (inner.isNotEmpty() && (isArt || maxWidth >= 24)) {
+                            foundSpecial = true
+                            flushText()
+                            out += Node.Code(lang, inner, isAsciiArt = isArt)
+                        } else {
+                            textBuf.append(text, i, close + 3)
+                        }
+                    }
                     i = close + 3
+                    continue
+                }
+            }
+            // 1.3 内联 <svg ...>...</svg>
+            if (text[i] == '<' && text.regionMatches(i, "<svg", 0, 4, ignoreCase = true)) {
+                val closeTag = text.indexOf("</svg>", i + 4, ignoreCase = true)
+                if (closeTag > i) {
+                    val end = closeTag + 6
+                    foundSpecial = true
+                    flushText()
+                    out += Node.Diagram(DiagramKind.SVG, text.substring(i, end))
+                    i = end
+                    continue
+                }
+            }
+            // 1.5 行首裸 ASCII / Unicode 盒绘、树形图、盲文点阵块
+            if (i == 0 || text[i - 1] == '\n') {
+                val bareArt = matchBareArtBlock(text, i)
+                if (bareArt != null) {
+                    foundSpecial = true
+                    flushText()
+                    out += bareArt.first
+                    i = bareArt.second
                     continue
                 }
             }
@@ -212,7 +270,7 @@ object RichDoc {
                 i += 2
                 continue
             }
-            // 4. 方框环境 \begin{tcolorbox}...\end{tcolorbox} 等
+            // 4. 方框环境与块级图表/公式环境
             if (text.startsWith("\\begin{", i)) {
                 val boxMatch = matchBoxEnv(text, i)
                 if (boxMatch != null) {
@@ -222,11 +280,32 @@ object RichDoc {
                     i = boxMatch.end
                     continue
                 }
+                val cdEnd = matchSingleEnv(text, i, "tikzcd")
+                if (cdEnd != null) {
+                    foundSpecial = true
+                    flushText()
+                    out += Node.Diagram(DiagramKind.TIKZ_CD, text.substring(i, cdEnd).trim())
+                    i = cdEnd
+                    continue
+                }
+                val cirEnd = matchSingleEnv(text, i, "circuitikz")
+                if (cirEnd != null) {
+                    foundSpecial = true
+                    flushText()
+                    out += Node.Diagram(DiagramKind.CIRCUIT, text.substring(i, cirEnd).trim())
+                    i = cirEnd
+                    continue
+                }
                 val envMatch = matchBlockEnv(text, i)
                 if (envMatch != null) {
                     foundSpecial = true
                     flushText()
-                    out += Node.Math(text.substring(i, envMatch).trim(), block = true)
+                    val rawEnv = text.substring(i, envMatch).trim()
+                    if (CircuitDiagram.looksLikeCircuit(rawEnv)) {
+                        out += Node.Diagram(DiagramKind.CIRCUIT, rawEnv)
+                    } else {
+                        out += Node.Math(rawEnv, block = true)
+                    }
                     i = envMatch
                     continue
                 }
@@ -382,13 +461,32 @@ object RichDoc {
 
     private fun matchBlockEnv(text: String, start: Int): Int? {
         for (env in blockEnvs) {
-            val head = "\\begin{$env}"
-            if (!text.startsWith(head, start)) continue
-            val endTag = "\\end{$env}"
-            val close = findMatchingEnvEnd(text, start + head.length, head, endTag) ?: return null
-            return close + endTag.length
+            matchSingleEnv(text, start, env)?.let { return it }
         }
         return null
+    }
+
+    private fun matchSingleEnv(text: String, start: Int, env: String): Int? {
+        val head = "\\begin{$env}"
+        if (!text.startsWith(head, start)) return null
+        val endTag = "\\end{$env}"
+        val close = findMatchingEnvEnd(text, start + head.length, head, endTag) ?: return null
+        return close + endTag.length
+    }
+
+    private fun detectFenceDiagram(lang: String, inner: String): DiagramKind? {
+        val l = lang.lowercase()
+        return when {
+            l == "mermaid" -> DiagramKind.MERMAID
+            l == "dot" || l == "graphviz" -> DiagramKind.DOT
+            l == "svg" || ((l == "xml" || l == "html" || l.isEmpty()) && inner.trimStart().startsWith("<svg", ignoreCase = true)) -> DiagramKind.SVG
+            l == "tikzcd" || l == "tikz-cd" -> DiagramKind.TIKZ_CD
+            l == "circuitikz" -> DiagramKind.CIRCUIT
+            l == "python" || l == "py" -> if (PythonPlot.parse(inner) != null) DiagramKind.PYTHON_PLOT else null
+            l.isEmpty() && Regex("""^(?:flowchart|graph\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram|pie\b)""", RegexOption.IGNORE_CASE).containsMatchIn(inner.trimStart()) -> DiagramKind.MERMAID
+            l.isEmpty() && Regex("""^(?:strict\s+)?(?:di)?graph\s+\S*\s*\{""", RegexOption.IGNORE_CASE).containsMatchIn(inner.trimStart()) -> DiagramKind.DOT
+            else -> null
+        }
     }
 
     private fun findMatchingEnvEnd(text: String, from: Int, openTag: String, closeTag: String): Int? {
@@ -847,4 +945,89 @@ object RichDoc {
 
     private fun isCjkOrPunct(ch: Char): Boolean =
         isCjk(ch) || ch in "：，。！？（）【】《》、；“”‘’—…"
+
+    private fun isBoxOrBlockChar(ch: Char): Boolean {
+        val code = ch.code
+        return (code in 0x2500..0x259F) || (code in 0x2800..0x28FF)
+    }
+
+    private fun visualLineWidth(line: String): Int {
+        var w = 0
+        for (ch in line) w += if (isCjk(ch) || ch.code >= 0xFF00) 2 else 1
+        return w
+    }
+
+    private fun trimEdgeBlankLines(src: String): String {
+        val lines = src.replace("\r\n", "\n").replace('\r', '\n').split('\n')
+        var first = 0
+        while (first < lines.size && lines[first].isBlank()) first++
+        var last = lines.lastIndex
+        while (last >= first && lines[last].isBlank()) last--
+        if (first > last) return ""
+        return lines.subList(first, last + 1).joinToString("\n")
+    }
+
+    private val asciiBorderLine = Regex("""^\s*\+[-=+]{2,}\+(\s*\+[-=+]{2,}\+)*\s*$""")
+    private val asciiConnectorLine = Regex("""(?:---+[<>]|<---+|\|--+|\\--+|/--+|\|\s+[^|]+\s+\|)""")
+    private val mdTableSepLine = Regex("""^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$""")
+
+    fun looksLikeAsciiArt(content: String, lang: String = ""): Boolean {
+        if (content.isBlank()) return false
+        val l = lang.lowercase()
+        if (l in setOf("ascii", "art", "asciiart", "box", "tree", "unicode")) return true
+        val lines = content.lines()
+        val unicodeHits = lines.count { line -> line.any { isBoxOrBlockChar(it) } }
+        if (unicodeHits >= 1 && (lines.size >= 2 || content.count { isBoxOrBlockChar(it) } >= 3)) return true
+        if (l in setOf("", "text", "txt", "plain", "diagram")) {
+            val borderHits = lines.count { asciiBorderLine.matches(it) }
+            val connHits = lines.count { asciiConnectorLine.containsMatchIn(it) }
+            if (borderHits >= 1 && lines.size >= 2) return true
+            if (connHits >= 2 && lines.size >= 2) return true
+            val slashHits = lines.count { line ->
+                val trimmed = line.trim()
+                trimmed.length >= 3 && trimmed.count { it in "/\\|_-+^v<>()[]=" } * 2 >= trimmed.length
+            }
+            if (slashHits >= 3) return true
+        }
+        return false
+    }
+
+    private fun matchBareArtBlock(text: String, start: Int): Pair<Node.Code, Int>? {
+        val firstNl = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+        val firstLine = text.substring(start, firstNl)
+        val firstUnicode = firstLine.any { isBoxOrBlockChar(it) }
+        val firstAsciiBorder = asciiBorderLine.matches(firstLine)
+        if (!firstUnicode && !firstAsciiBorder) return null
+        if (mdTableSepLine.matches(firstLine)) return null
+
+        val lines = ArrayList<String>()
+        var pos = start
+        var end = start
+        var unicodeCount = 0
+        var borderCount = 0
+        while (pos < text.length) {
+            val nl = text.indexOf('\n', pos).let { if (it < 0) text.length else it }
+            val line = text.substring(pos, nl)
+            val hasUni = line.any { isBoxOrBlockChar(it) }
+            val isBorder = asciiBorderLine.matches(line)
+            val isCont = hasUni || isBorder ||
+                (lines.isNotEmpty() && !mdTableSepLine.matches(line) &&
+                    (asciiConnectorLine.containsMatchIn(line) ||
+                        (line.trim().startsWith("|") && line.trim().endsWith("|")) ||
+                        (line.trim().length in 1..12 && line.trim().all { it in "|/\\^v<>-+* " })))
+            if (!isCont) break
+            if (hasUni) unicodeCount++
+            if (isBorder) borderCount++
+            lines += line
+            end = if (nl < text.length) nl + 1 else nl
+            pos = end
+        }
+        val valid = (unicodeCount >= 2) ||
+            (unicodeCount == 1 && lines.first().count { isBoxOrBlockChar(it) } >= 4) ||
+            (borderCount >= 2 && lines.size >= 3)
+        if (!valid) return null
+        val content = lines.joinToString("\n")
+        val lang = if (unicodeCount > 0) "unicode" else "ascii"
+        return Node.Code(lang, content, isAsciiArt = true) to end
+    }
 }

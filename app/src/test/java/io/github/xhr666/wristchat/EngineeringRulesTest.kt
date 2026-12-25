@@ -1029,4 +1029,310 @@ class EngineeringRulesTest {
         assertTrue(masked.contains("Bearer ***"))
         assertTrue(masked.contains("sk-***"))
     }
+
+    @Test fun `L15 ASCII 与 Unicode 字符画及宽代码块拆成不换行横滑块`() {
+        val asciiBox = """
+            架构图：
+            ```
+            +------------+      +------------+
+            |   Client   | ---> |   Server   |
+            +------------+      +------------+
+            ```
+            结束
+        """.trimIndent()
+        val doc1 = io.github.xhr666.wristchat.data.RichDoc.parse(asciiBox)
+        val blocks1 = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc1.nodes, 300) { 60 }
+        val code1 = blocks1.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Code>().singleOrNull()
+        assertNotNull("围栏 ASCII 框图必须提取为独立 Code 块", code1)
+        assertTrue("应标记为字符画以禁用自动换行", code1!!.isAsciiArt)
+        assertTrue(code1.content.contains("|   Client   | ---> |   Server   |"))
+
+        val bareUnicode = "目录树：\n┌───────────────┐\n│ 模块 A ──▶ 模块 B │\n└───────────────┘\n说明文字"
+        val doc2 = io.github.xhr666.wristchat.data.RichDoc.parse(bareUnicode)
+        val blocks2 = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc2.nodes, 300) { 60 }
+        val code2 = blocks2.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Code>().singleOrNull()
+        assertNotNull("无围栏 Unicode 盒绘也必须提取为独立等宽横滑块", code2)
+        assertTrue(code2!!.isAsciiArt)
+        assertTrue(code2.content.contains("┌───────────────┐"))
+        assertTrue(blocks2.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Paragraph>().any { it.markdown.contains("说明文字") })
+
+        val wideCode = "```kotlin\nval veryLongLineForHorizontalScrollCheck = listOf(1, 2, 3, 4, 5, 6, 7, 8)\n```"
+        val doc3 = io.github.xhr666.wristchat.data.RichDoc.parse(wideCode)
+        val blocks3 = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc3.nodes, 300) { 60 }
+        val code3 = blocks3.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Code>().singleOrNull()
+        assertNotNull("宽代码块应提取为横向可滑动 Code 块", code3)
+        assertEquals("kotlin", code3!!.lang)
+    }
+
+    @Test fun `G4 宽表格与长图拖动未到边缘时必须锁定外层翻页`() {
+        val g = io.github.xhr666.wristchat.ui.HorizontalScrollGate
+        // 不可滚动：绝不锁翻页
+        assertFalse(g.shouldLockOnDown(0, 0))
+        assertFalse(g.shouldLockOnDrag(0, 0, downAtLeft = true, downAtRight = true, dx = -20f))
+        assertFalse(g.shouldLockOnDrag(0, 0, downAtLeft = true, downAtRight = true, dx = 20f))
+
+        // 手指落在中间（0 < value < max）：按下即锁定翻页，两个方向都锁
+        assertTrue(g.shouldLockOnDown(80, 240))
+        assertTrue(g.shouldLockOnDrag(80, 240, downAtLeft = false, downAtRight = false, dx = -10f))
+        assertTrue(g.shouldLockOnDrag(80, 240, downAtLeft = false, downAtRight = false, dx = 10f))
+
+        // 手指落在最左端（value == 0）：按下先不锁；向左拖进内容时立即锁；向右拖出边缘时放行翻页
+        assertFalse(g.shouldLockOnDown(0, 240))
+        assertTrue(g.shouldLockOnDrag(0, 240, downAtLeft = true, downAtRight = false, dx = -10f))
+        assertFalse(g.shouldLockOnDrag(0, 240, downAtLeft = true, downAtRight = false, dx = 10f))
+
+        // 手指落在最右端（value == max）：按下先不锁；向右拖回内容时立即锁；向左拖出边缘时放行翻页
+        assertFalse(g.shouldLockOnDown(240, 240))
+        assertTrue(g.shouldLockOnDrag(240, 240, downAtLeft = false, downAtRight = true, dx = 10f))
+        assertFalse(g.shouldLockOnDrag(240, 240, downAtLeft = false, downAtRight = true, dx = -10f))
+
+        // preFling 保护：内部尚可惯性滑行时不截断子滑行；抵住边缘且已内部滑动过时吃掉横向惯性；起手在边缘向外放行
+        assertEquals(0f, g.consumePreFling(80, 240, downAtLeft = false, downAtRight = false, movedInside = true, availableVx = -400f), 0.001f)
+        assertEquals(400f, g.consumePreFling(0, 240, downAtLeft = false, downAtRight = false, movedInside = true, availableVx = 400f), 0.001f)
+        assertEquals(-400f, g.consumePreFling(240, 240, downAtLeft = false, downAtRight = false, movedInside = true, availableVx = -400f), 0.001f)
+        assertEquals(0f, g.consumePreFling(0, 240, downAtLeft = true, downAtRight = false, movedInside = false, availableVx = 400f), 0.001f)
+    }
+
+    @Test fun `L16 mhchem 化学平衡条件离子电荷与物理单位完整解析`() {
+        val eq = io.github.xhr666.wristchat.data.MhChem.formatCe("Fe^2+ + 2OH- ->[\\Delta] Fe(OH)2 v")
+        assertTrue("应保留离子电荷上标: $eq", eq.contains("^{2+}") && eq.contains("^{-}"))
+        assertTrue("应保留箭头条件: $eq", eq.contains("\\Delta") && eq.contains("xrightarrow"))
+        assertTrue("应保留括号下标与沉淀符号: $eq", eq.contains(")_{2}") && eq.contains("\\downarrow"))
+
+        val rev = io.github.xhr666.wristchat.data.MhChem.formatCe("N2 + 3H2 <=> 2NH3")
+        assertTrue("可逆箭头应转为 rightleftharpoons: $rev", rev.contains("\\rightleftharpoons"))
+        assertTrue("反应物与产物下标正确: $rev", rev.contains("N_{2}") && rev.contains("H_{2}") && rev.contains("NH_{3}"))
+
+        val pu = io.github.xhr666.wristchat.data.MhChem.formatPu("6.02e23 mol^-1")
+        assertTrue("科学计数法应展开: $pu", pu.contains("10^{23}") && pu.contains("^{-1}"))
+
+        val display = io.github.xhr666.wristchat.data.LatexBodies.forDisplay("焓变 \\pu{-285.8 kJ/mol}，反应 \\ce{SO4^2- + Ba^2+ -> BaSO4 v}")
+        assertFalse("不应残留未展开的 \\pu 或 \\ce: $display", display.contains("\\pu{") || display.contains("\\ce{"))
+        assertTrue(display.contains("SO_{4}^{2-}") && display.contains("\\downarrow"))
+    }
+
+    @Test fun `G5 升级后的 ChemFig TikZ 与 PGFPlots 解析覆盖芳香环箭头多曲线与柱状图`() {
+        // 1. ChemFig 芳香环与相对角度/数字角度
+        val benzene = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{**6(------)}")
+        assertNotNull("芳香六元环应解析成功", benzene)
+        assertEquals(6, benzene!!.atoms.size)
+        assertTrue("应标记芳香环圆圈", benzene.rings.any { it.aromatic })
+
+        val angled = io.github.xhr666.wristchat.data.ChemFig.parse("\\chemfig{A-[1]B-[::60]C}")
+        assertNotNull("数字角度与相对角度应解析成功", angled)
+        assertEquals(3, angled!!.atoms.size)
+        assertEquals(2, angled.bonds.size)
+
+        // 2. TikZ 箭头、虚线、命名坐标、圆弧与循环
+        val tikz = io.github.xhr666.wristchat.data.TikzSketch.parse("""
+            \begin{tikzpicture}
+            \coordinate (A) at (0,0);
+            \coordinate (B) at (3,0);
+            \draw[->, dashed] (A) -- (B);
+            \draw (0,0) ellipse (2 and 1);
+            \foreach \i in {0,1,2} { \fill (\i, 1) circle (0.1); }
+            \end{tikzpicture}
+        """.trimIndent())
+        assertNotNull(tikz)
+        val arrowPoly = tikz!!.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Poly>().firstOrNull { it.arrowEnd }
+        assertNotNull("应解析箭头与命名坐标连线", arrowPoly)
+        assertTrue("应保留虚线样式", arrowPoly!!.dashed)
+        assertTrue("应解析椭圆", tikz.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Ellipse })
+        assertTrue("应展开 foreach 画出 3 个圆", tikz.count { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Circle } >= 3)
+
+        // 3. PGFPlots 多系列 + ybar 柱状图 + 隐式乘法 2x
+        val multi = io.github.xhr666.wristchat.data.PgfPlot.chart("""
+            \begin{axis}[title={对比}, ybar, grid=major, legend entries={实测, 理论}]
+            \addplot coordinates {(1,2) (2,5) (3,4)};
+            \addplot[domain=1:3] {2x + 1};
+            \end{axis}
+        """.trimIndent())
+        assertNotNull(multi)
+        assertEquals("对比", multi!!.title)
+        assertTrue(multi.grid)
+        assertEquals(2, multi.series.size)
+        assertEquals(io.github.xhr666.wristchat.data.PgfPlot.PlotStyle.BAR, multi.series[0].style)
+        assertEquals("实测", multi.series[0].legend)
+        assertEquals("理论", multi.series[1].legend)
+        assertEquals(3f, multi.series[1].points.first().second, 0.01f)
+        assertEquals(7f, multi.series[1].points.last().second, 0.01f)
+    }
+
+    @Test fun `G6 原生解析 TikZ-cd CircuiTikZ 与 SVG 矢量图`() {
+        // 1. TikZ-cd 交换图
+        val cd = io.github.xhr666.wristchat.data.TikzCd.parse("""
+            \begin{tikzcd}
+            A \arrow[r, "f"] \arrow[d, "g"'] & B \arrow[d, "h"] \\
+            C \arrow[r, "k", dashed] & D
+            \end{tikzcd}
+        """.trimIndent())
+        assertNotNull("tikzcd 交换图应解析成功", cd)
+        assertEquals(2, cd!!.rows)
+        assertEquals(2, cd.cols)
+        assertEquals(4, cd.arrows.size)
+        assertTrue(cd.arrows.any { it.fromRow == 0 && it.fromCol == 0 && it.toRow == 0 && it.toCol == 1 && it.label == "f" })
+        assertTrue(cd.arrows.any { it.label == "k" && it.dashed })
+
+        // 2. CircuiTikZ 电路图
+        val cir = io.github.xhr666.wristchat.data.CircuitDiagram.parse("""
+            \begin{circuitikz}
+            \draw (0,0) to[V, l=5V] (0,2) to[R, l=1k] (2,2) to[C, l=10uF] (2,0) -- (0,0);
+            \draw (0,0) node[ground]{};
+            \end{circuitikz}
+        """.trimIndent())
+        assertNotNull("circuitikz 电路应解析成功", cir)
+        assertTrue(cir!!.elements.any { it.kind == io.github.xhr666.wristchat.data.CircuitDiagram.Kind.V_SOURCE && it.label == "5V" })
+        assertTrue(cir.elements.any { it.kind == io.github.xhr666.wristchat.data.CircuitDiagram.Kind.RESISTOR && it.label == "1k" })
+        assertTrue(cir.elements.any { it.kind == io.github.xhr666.wristchat.data.CircuitDiagram.Kind.CAPACITOR && it.label == "10uF" })
+        assertTrue(cir.grounds.isNotEmpty())
+
+        // 3. SVG 矢量解析
+        val svg = io.github.xhr666.wristchat.data.SvgGraph.parse("""
+            <svg viewBox="0 0 120 80">
+              <rect x="10" y="10" width="40" height="20" fill="#3D8BFD" stroke="#ffffff" />
+              <circle cx="80" cy="40" r="15" stroke="red" />
+              <path d="M 10 60 L 110 60" stroke="currentColor" />
+              <text x="60" y="75">测试</text>
+            </svg>
+        """.trimIndent())
+        assertNotNull("SVG 应解析成功", svg)
+        assertEquals(120f, svg!!.width, 0.01f)
+        assertEquals(80f, svg.height, 0.01f)
+        assertEquals(4, svg.shapes.size)
+        assertTrue(svg.shapes.any { it is io.github.xhr666.wristchat.data.SvgGraph.Shape.PathShape && it.d.contains("M 10 60") })
+        assertTrue(svg.shapes.any { it is io.github.xhr666.wristchat.data.SvgGraph.Shape.TextShape && it.text == "测试" })
+
+        // RichDoc 路由检测
+        val doc = io.github.xhr666.wristchat.data.RichDoc.parse("图表如下：\n```svg\n<svg viewBox=\"0 0 40 40\"><circle cx=\"20\" cy=\"20\" r=\"10\"/></svg>\n```")
+        assertTrue(doc.nodes.any { it is io.github.xhr666.wristchat.data.RichDoc.Node.Diagram && it.kind == io.github.xhr666.wristchat.data.RichDoc.DiagramKind.SVG })
+    }
+
+    @Test fun `G7 原生解析 Mermaid Graphviz DOT 与 Python 静态绘图预览`() {
+        // 1. Mermaid 流程图
+        val flow = io.github.xhr666.wristchat.data.GraphDiagram.parseMermaid("""
+            flowchart LR
+            A[输入] --> B{判断}
+            B -->|是| C((完成))
+            B -->|否| D[重试]
+        """.trimIndent())
+        assertTrue(flow is io.github.xhr666.wristchat.data.GraphDiagram.Result.Flow)
+        val fg = flow as io.github.xhr666.wristchat.data.GraphDiagram.Result.Flow
+        assertEquals(4, fg.nodes.size)
+        assertEquals(3, fg.edges.size)
+        assertTrue(fg.edges.any { it.label == "是" })
+
+        // 2. Mermaid 时序图与饼图
+        val seq = io.github.xhr666.wristchat.data.GraphDiagram.parseMermaid("""
+            sequenceDiagram
+            participant U as 用户
+            participant S as 服务
+            U->>S: 请求
+            S-->>U: 响应
+        """.trimIndent())
+        assertTrue(seq is io.github.xhr666.wristchat.data.GraphDiagram.Result.Sequence)
+        val sq = seq as io.github.xhr666.wristchat.data.GraphDiagram.Result.Sequence
+        assertEquals(listOf("用户", "服务"), sq.participants.map { it.label })
+        assertEquals(2, sq.messages.size)
+
+        val pie = io.github.xhr666.wristchat.data.GraphDiagram.parseMermaid("""
+            pie title 占比
+            "CPU" : 40
+            "内存" : 60
+        """.trimIndent())
+        assertTrue(pie is io.github.xhr666.wristchat.data.GraphDiagram.Result.Pie)
+        assertEquals(2, (pie as io.github.xhr666.wristchat.data.GraphDiagram.Result.Pie).slices.size)
+
+        // 3. Graphviz DOT
+        val dot = io.github.xhr666.wristchat.data.GraphDiagram.parseDot("""
+            digraph G {
+              rankdir=LR;
+              start [label="开始", shape=box];
+              end [label="结束", shape=circle];
+              start -> mid -> end [label="流转"];
+            }
+        """.trimIndent())
+        assertTrue(dot is io.github.xhr666.wristchat.data.GraphDiagram.Result.Flow)
+        val dg = dot as io.github.xhr666.wristchat.data.GraphDiagram.Result.Flow
+        assertEquals(3, dg.nodes.size)
+        assertEquals(2, dg.edges.size)
+
+        // 4. Python matplotlib 静态绘图预览 & 非绘图脚本返回 null
+        val pyPlot = io.github.xhr666.wristchat.data.PythonPlot.parse("""
+            import matplotlib.pyplot as plt
+            import numpy as np
+            x = np.linspace(0, 4, 5)
+            y = x**2 + 1
+            plt.plot(x, y, label='二次')
+            plt.title('抛物线')
+            plt.xlabel('x')
+            plt.ylabel('y')
+        """.trimIndent())
+        assertNotNull("常见 matplotlib 绘图脚本应能提取预览", pyPlot)
+        val pyChart = pyPlot as io.github.xhr666.wristchat.data.PythonPlot.Preview.Chart
+        assertEquals("抛物线", pyChart.chart.title)
+        assertEquals(5, pyChart.chart.series.first().points.size)
+        assertEquals(17f, pyChart.chart.series.first().points.last().second, 0.01f)
+
+        assertNull("普通无绘图 Python 代码必须返回 null", io.github.xhr666.wristchat.data.PythonPlot.parse("def add(a, b):\n    return a + b"))
+
+        // RichDoc 对可预览 Python 代码块同时产出 Diagram 预览与原始可横滑 Code 块
+        val pyMsg = "```python\nimport matplotlib.pyplot as plt\nplt.bar(['A', 'B'], [3, 7])\n```"
+        val pyDoc = io.github.xhr666.wristchat.data.RichDoc.parse(pyMsg)
+        assertTrue("可预览 Python 应产出 Diagram 节点", pyDoc.nodes.any { it is io.github.xhr666.wristchat.data.RichDoc.Node.Diagram && it.kind == io.github.xhr666.wristchat.data.RichDoc.DiagramKind.PYTHON_PLOT })
+        assertTrue("可预览 Python 同时保留原始 Code 节点", pyDoc.nodes.any { it is io.github.xhr666.wristchat.data.RichDoc.Node.Code && it.lang == "python" })
+    }
+
+    @Test fun `R3 圆屏顶栏底栏与全圆弹窗几何绝不切边`() {
+        val ri = io.github.xhr666.wristchat.ui.common.RoundInsets
+        val d = 233f
+        // 1. 顶栏按更靠圆边的上沿算内缩，必须严格大于仅按中心线算的旧值（避免子页标题与返回键被圆边裁切）
+        val headerSub = ri.headerInset(d, topPad = 18f, headerHeight = 36f)
+        val centerOnly = ri.chordInset(d, d, 18f + 18f)
+        assertTrue("子页顶栏内缩必须覆盖上沿圆弧: headerSub=$headerSub centerOnly=$centerOnly", headerSub > centerOnly + 5f)
+        assertTrue("顶栏内缩后必须保留足够标题宽度", d - 2f * headerSub >= 120f)
+
+        // 2. 底栏（如聊天输入条）按底边圆弧内缩，远大于旧版写死的 46dp
+        val bottomBar = ri.bottomBarInset(d, bottomMargin = 12f, barHeight = 40f)
+        assertTrue("底栏内缩应覆盖下沿圆弧: $bottomBar", bottomBar > 52f)
+        assertTrue("底栏必须保留可读宽度: ${d - 2f * bottomBar}", d - 2f * bottomBar >= 90f)
+
+        // 3. 全圆弹窗布局：顶部标题与底部按钮按上下圆弧内缩，中间正文区最宽且左右均在圆内
+        val dlg = ri.roundDialogLayout(d)
+        assertTrue("弹窗标题内缩应大于正文内缩: ${dlg.titleInset} vs ${dlg.bodyInset}", dlg.titleInset > dlg.bodyInset)
+        assertTrue("弹窗底部按钮内缩应大于正文内缩: ${dlg.actionInset} vs ${dlg.bodyInset}", dlg.actionInset > dlg.bodyInset)
+        assertTrue("弹窗正文宽度应充分利用圆屏中段: ${d - 2f * dlg.bodyInset}", d - 2f * dlg.bodyInset >= 170f)
+    }
+
+    @Test fun `C6 长会话窗口分页摘要快读时钟对齐与技能导入不覆盖旧文件`() {
+        // 1. 长会话窗口分页：200 条消息首次只渲染最新 30 条，向上滑逐步扩容且不越界
+        val all = (1..200).map { it }
+        val first = io.github.xhr666.wristchat.data.MessageWindow.sliceLatestReversed(all, 30)
+        assertEquals(30, first.size)
+        assertEquals(200, first.first())
+        assertEquals(171, first.last())
+        assertEquals(170, io.github.xhr666.wristchat.data.MessageWindow.hiddenCount(200, 30))
+        assertEquals(60, io.github.xhr666.wristchat.data.MessageWindow.expand(30, 200))
+        assertEquals(200, io.github.xhr666.wristchat.data.MessageWindow.expand(190, 200))
+
+        // 2. 会话摘要快读：带 msgCount 头的会话无需反序列化海量 messages 数组即可提取摘要
+        val fastJson = """{"id":"s1","title":"长对话\"测试\"","updatedAt":1700000000000,"totalCost":0.125,"msgCount":180,"messages":"[CORRUPT_IF_PARSED]"}"""
+        val brief = io.github.xhr666.wristchat.data.SessionStore.parseBriefHeaderFast(fastJson)
+        assertNotNull("含 msgCount 头的会话必须走快速摘要路径", brief)
+        assertEquals("s1", brief!!.id)
+        assertEquals("长对话\"测试\"", brief.title)
+        assertEquals(180, brief.msgCount)
+        assertEquals(0.125, brief.totalCost, 0.0001)
+        // 旧版无 msgCount 头返回 null，交给完整解析兜底
+        assertNull(io.github.xhr666.wristchat.data.SessionStore.parseBriefHeaderFast("""{"id":"old","title":"旧","updatedAt":1,"messages":"[]"}"""))
+
+        // 3. 分钟对齐延时计算（零空闲秒级唤醒）
+        assertEquals(60_000L, io.github.xhr666.wristchat.ui.ClockTicker.msUntilNextMinute(0L))
+        assertEquals(15_000L, io.github.xhr666.wristchat.ui.ClockTicker.msUntilNextMinute(45_000L))
+        assertEquals(1L, io.github.xhr666.wristchat.ui.ClockTicker.msUntilNextMinute(59_999L))
+
+        // 4. 技能同名导入必须生成新文件名而不覆盖/重命名旧文件
+        assertEquals("helper.md", io.github.xhr666.wristchat.data.SkillStore.nextAvailableName(emptySet(), "helper.md"))
+        assertEquals("helper_1.md", io.github.xhr666.wristchat.data.SkillStore.nextAvailableName(setOf("helper.md"), "helper.md"))
+        assertEquals("helper_2.md", io.github.xhr666.wristchat.data.SkillStore.nextAvailableName(setOf("helper.md", "helper_1.md"), "helper.md"))
+    }
 }

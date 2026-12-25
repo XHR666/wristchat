@@ -77,9 +77,20 @@ val Amoled = WristColors(Color.Black, Color(0xFF11161A), Color(0xFFE8EAED), Colo
     Color(0xFF4D9FFF), Color(0xFF14304F), Color(0xFF11161A), Color(0xFF1D242A))
 val LocalWrist = staticCompositionLocalOf { Amoled }
 
-/** 全屏覆盖层(分类/同步/输入)打开时锁定横向翻页 */
+/** 全屏覆盖层(分类/同步/输入)或内部横向滚动容器激活时锁定横向翻页 */
 object PagerLock {
     var locked by mutableStateOf(false)
+    var horizontalLockCount by mutableIntStateOf(0)
+        private set
+    val isLocked: Boolean get() = locked || horizontalLockCount > 0
+
+    fun acquireHorizontal() {
+        horizontalLockCount++
+    }
+
+    fun releaseHorizontal() {
+        if (horizontalLockCount > 0) horizontalLockCount--
+    }
 }
 
 object RotaryBus {
@@ -197,11 +208,13 @@ fun ScreenScaffold(
     val c = LocalWrist.current
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
         val w = maxWidth; val h = maxHeight
-        val bottomSafe = (roundInset(w, h, h - 4.dp) + 12.dp).coerceAtMost(26.dp)
+        val diameter = minOf(w.value, h.value)
+        val bottomSafe = (h * 0.14f).coerceIn(28.dp, 38.dp)
         val showClock = showTimeAlways || showTimeAtTop
-        val topPad = if (showClock) 30.dp else 12.dp
+        val topPad = if (showClock) 28.dp else 18.dp
+        val headerH = 36.dp
         val itemHalf = 36.dp
-        val listTop = topPad + 40.dp
+        val listTop = topPad + headerH
         val listCenterPad = ((h / 2) - listTop - itemHalf).coerceAtLeast(0.dp)
         // 末项要能滚到屏幕中线附近,否则贴底的那一项永远放大不了
         val listBottomPad = (h / 2 - itemHalf).coerceAtLeast(72.dp)
@@ -212,9 +225,9 @@ fun ScreenScaffold(
         ) {
         Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(top = topPad)) {
-            val inset = roundInset(w, h, 12.dp + 20.dp)
+            val inset = io.github.xhr666.wristchat.ui.common.RoundInsets.headerInset(diameter, topPad.value, headerH.value).dp
             var swipeAcc by remember { mutableStateOf(0f) }
-            var rowMod = Modifier.fillMaxWidth().height(40.dp).padding(start = inset + 6.dp, end = inset + 6.dp)
+            var rowMod = Modifier.fillMaxWidth().height(headerH).padding(start = inset + 2.dp, end = inset + 2.dp)
             if (onHeaderSwipeBack != null) {
                 // key 固定 Unit + rememberUpdatedState:onBack 换新实例不再重启手势检测
                 val currentBack by rememberUpdatedState(onHeaderSwipeBack)
@@ -229,7 +242,8 @@ fun ScreenScaffold(
             }
             Row(rowMod, verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, modifier = Modifier.weight(1f))
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
                 actions()
             }
             content()
@@ -243,15 +257,27 @@ fun ScreenScaffold(
     }
 }
 
+/** 全局共享分钟对齐时钟：全应用仅保留一个定时协程，避免多页并行 5 秒轮询耗电。 */
+object ClockTicker {
+    var time by mutableStateOf(TextTime.now())
+        private set
+
+    fun msUntilNextMinute(nowMs: Long): Long {
+        val rem = nowMs % 60_000L
+        return if (rem == 0L) 60_000L else 60_000L - rem
+    }
+
+    fun refresh() {
+        time = TextTime.now()
+    }
+}
+
 /** 顶部弧形时间:官方 wear CurvedLayout + CurvedText,沿圆表上沿排布 */
 @OptIn(androidx.wear.compose.foundation.ExperimentalWearFoundationApi::class)
 @Composable
 private fun CurvedClock() {
     val c = LocalWrist.current
-    var now by remember { mutableStateOf(TextTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) { kotlinx.coroutines.delay(5_000); now = TextTime.now() }
-    }
+    val now = ClockTicker.time
     CurvedLayout(
         anchor = 270f,
         modifier = Modifier.fillMaxSize(),
@@ -266,8 +292,8 @@ private fun CurvedClock() {
 }
 
 /**
- * 右侧短弧,画法和腕上星语 y.p 相同:2dp 圆头、离圆边 5dp、轨道 44°。
- * 长度和位置按像素,不按条数。一条比屏幕高的消息也要画出滑块。
+ * 右侧贴圆边短弧滚动条：圆头、轨道 44°。
+ * 长度和位置按像素估算，单条超屏消息也能画出滑块。
  */
 @Composable
 private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
@@ -443,10 +469,10 @@ fun WCard(title: String, value: String = "", modifier: Modifier = Modifier,
 
 /**
  * 原生 EditText 输入框(AndroidView)。
- * 针对手表自带输入法(搜狗手表输入法 com.sogou.ime.wear,targetSdk 28)适配:
- *  - IME_FLAG_NO_EXTRACT_UI + IME_FLAG_NO_FULLSCREEN:禁止"全屏编辑/提取模式",键盘内联贴在下方
+ * 针对手表系统输入法适配:
+ *  - IME_FLAG_NO_EXTRACT_UI + IME_FLAG_NO_FULLSCREEN:禁止全屏提取模式，键盘内联贴在下方
  *  - 单行/多行、密码类型分别设置 inputType
- *  - 不用 Compose TextField:那套在这台表的输入法上会出现"删除后候选/预览不同步"
+ *  - 相比 Compose TextField，原生 EditText 在系统输入法上的删除与候选词预览同步更稳定
  */
 @Composable
 fun NativeInput(

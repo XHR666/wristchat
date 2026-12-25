@@ -62,13 +62,17 @@ fun SettingsMenuScreen(settings: SettingsStore) {
             scrollIndicator = if (openCat == null && !sponsorOpen) listState else null) {
             Column(Modifier.fillMaxSize()) {
                 if (warn) Row(
-                    Modifier.fillMaxWidth().background(Color(0xFF3D2E14)).padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 26.dp, vertical = 4.dp)
+                        .background(Color(0xFF3D2E14), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("会话内容占用过多，建议清理", color = Color(0xFFFFD9A0), fontSize = 12.sp,
+                    Text("会话内容占用过多，建议清理", color = Color(0xFFFFD9A0), fontSize = 11.5.sp,
                         modifier = Modifier.weight(1f), maxLines = 2)
-                    Text("X", color = Color(0xFFFFD9A0), fontSize = 14.sp,
-                        modifier = Modifier.clickable { vm.dismissStorageWarn() }.padding(8.dp))
+                    Text("✕", color = Color(0xFFFFD9A0), fontSize = 13.sp,
+                        modifier = Modifier.clickable { vm.dismissStorageWarn() }.padding(6.dp))
                 }
                 LazyColumn(state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -82,7 +86,8 @@ fun SettingsMenuScreen(settings: SettingsStore) {
                         when (val row = CATS[i]) {
                             is SettingsCatalog.Row.Head -> Text(
                                 row.title, color = LocalWrist.current.hint, fontSize = 11.sp,
-                                modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 2.dp),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 10.dp, bottom = 2.dp),
                             )
                             is SettingsCatalog.Row.Entry -> WCard(row.title, row.desc) {
                                 if (row.key == "sponsor") sponsorOpen = true else openCat = row.key
@@ -888,24 +893,24 @@ private fun SponsorPage(onBack: () -> Unit) {
         ScreenScaffold(title = "赞助", actions = { SmallAction("‹") { onBack() } }, onHeaderSwipeBack = onBack) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll)
-                    .padding(horizontal = 36.dp, vertical = 8.dp),
+                    .padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = LocalListBottomPad.current),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("如果这块表上的对话对你有用，可以在爱发电支持后续更新。谢谢。",
-                    color = c.text, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("如果这个应用对你有帮助，可以在爱发电支持后续更新。谢谢。",
+                    color = c.text, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 androidx.compose.foundation.Image(
                     bitmap = qr.asImageBitmap(),
                     contentDescription = "爱发电二维码",
-                    modifier = Modifier.size(120.dp),
+                    modifier = Modifier.size(116.dp),
                 )
                 Text("爱发电", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                Text(url, color = c.accent, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable {
+                Text(url, color = c.accent, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).clickable {
                     dialogs.confirm("即将离开", "将打开浏览器", ok = "继续") {
                         ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                     }
                 })
-                Text("复制链接", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp).clickable {
+                Text("复制链接", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp).clickable {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("afdian", url))
                     android.widget.Toast.makeText(ctx, "已复制", android.widget.Toast.LENGTH_SHORT).show()
@@ -915,14 +920,3 @@ private fun SponsorPage(onBack: () -> Unit) {
     }
     WDialogHost(dialogs)
 }
-
-private const val LICENSE_TEXT = """
-本项目:MIT License
-第三方组件:
-- ZXing core (Apache-2.0)
-- Markwon (Apache-2.0)
-- JLatexMath (GPL-2.0,带链接例外)
-- CN Wear Overlay (Apache-2.0)
-- AndroidX / Jetpack Compose (Apache-2.0)
-- kotlinx-coroutines (Apache-2.0)
-"""

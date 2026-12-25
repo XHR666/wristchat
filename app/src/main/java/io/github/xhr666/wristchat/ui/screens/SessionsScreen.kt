@@ -69,7 +69,7 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
             }
             // 提示(居中于列表区,避开底部圆边)
             if (sessions.isEmpty()) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                     Text("暂无会话\n去聊天页开始第一段对话\n(可点右上角 ⟳ 刷新)", color = c.hint, fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         modifier = Modifier.padding(bottom = 30.dp))
