@@ -80,11 +80,26 @@ object Providers {
         )
     }
 
+    fun normalizePath(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        return if (t.startsWith("/")) t else "/$t"
+    }
+
+    /** 切换服务商时自动校正模型名：旧模型不在新服务商预设列表中时切到新服务商首个默认模型。 */
+    fun pickModelForProvider(currentModel: String, provider: ProviderConfig): String {
+        if (provider.isCustom || provider.models.isEmpty()) return currentModel
+        return if (currentModel in provider.models) currentModel else provider.models.first()
+    }
+
+    /** 仅 DeepSeek 接口支持顶层 `thinking` 与 `reasoning_effort` 字段。 */
+    fun supportsDeepSeekThinking(providerId: String): Boolean = providerId == DEEPSEEK
+
     /** 用户当前生效的完整配置(自定义时取用户填写的 base/path) */
     fun resolve(settings: SettingsStore): ProviderConfig {
         val base = byId(settings.providerId)
-        val baseUrl = settings.baseUrl.ifBlank { base.defaultBaseUrl }
-        val path = settings.apiPath.ifBlank { base.defaultPath }
+        val baseUrl = settings.baseUrl.trim().trimEnd('/').ifBlank { base.defaultBaseUrl }
+        val path = normalizePath(settings.apiPath).ifBlank { base.defaultPath }
         return base.copy(
             defaultBaseUrl = baseUrl,
             defaultPath = path,

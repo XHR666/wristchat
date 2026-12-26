@@ -151,7 +151,7 @@ private fun configJson(s: SettingsStore): String = org.json.JSONObject().apply {
     put("maxTokens", s.maxTokens); put("thinking", s.thinkingEnabled)
     put("effort", s.reasoningEffort); put("model", s.model)
     put("provider", s.providerId); put("baseUrl", s.baseUrl); put("apiPath", s.apiPath)
-    put("customPrompt", s.customPrompt)
+    put("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
     put("quickInputs", org.json.JSONArray(s.getQuickInputs()))
 }.toString()
 
@@ -167,7 +167,9 @@ private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: Strin
         s.providerId = o.optString("provider", s.providerId)
         s.baseUrl = o.optString("baseUrl", s.baseUrl)
         s.apiPath = o.optString("apiPath", s.apiPath)
-        s.customPrompt = o.optString("customPrompt", s.customPrompt)
+        val syncedPrompt = o.optString("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
+        s.systemPrompt = syncedPrompt
+        s.customPrompt = ""
         o.optJSONArray("quickInputs")?.let { arr -> s.setQuickInputs((0 until arr.length()).map { arr.optString(it) }) }
         o.optString("apiKey").takeIf { it.isNotBlank() }?.let { s.apiKey = it }
         o.optString("skillContent").takeIf { it.isNotBlank() }?.let { c ->

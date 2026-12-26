@@ -121,6 +121,7 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
     // 分类页/同步页期间锁定横滑翻页:SideEffect 提交后写(不在组合期直接写)
     SideEffect { PagerLock.locked = true }
     DisposableEffect(Unit) { onDispose { PagerLock.locked = false } }
+    LaunchedEffect(cat) { vm.refreshSizes() }
 
     settings.rev   // 订阅设置变化:服务商/Key/地址等改完立即反映到界面
     Box(Modifier.fillMaxSize()) {
@@ -251,7 +252,7 @@ private fun LazyListScope.uiPrefRows(s: SettingsStore, d: DialogController) {
         val act = LocalContext.current as? android.app.Activity
         WCard("字体大小", "%.2f".format(s.displayScale)) {
             val opts = (0 until 9).map { 0.9f + it * 0.05f }
-            d.choice("字体大小", opts.map { "%.2f".format(it) }, opts.indexOf(s.displayScale).coerceAtLeast(0)) { i ->
+            d.choice("字体大小", opts.map { "%.2f".format(it) }, ScaleOptionMatch.nearestIndex(opts, s.displayScale)) { i ->
                 s.displayScale = opts[i]; act?.recreate()
             }
         }
@@ -436,7 +437,17 @@ private fun LazyListScope.serviceRows(s: SettingsStore, d: DialogController) {
             ProviderLabel.of(Providers.byId(id).name, s.providerKey(id).isNotBlank())
         }, ids.indexOf(s.providerId).coerceAtLeast(0)) { i ->
             s.providerId = ids[i]
-            if (ids[i] != "custom") { val p = Providers.byId(ids[i]); s.baseUrl = p.defaultBaseUrl; s.apiPath = p.defaultPath }
+            if (ids[i] != "custom") {
+                val p = Providers.byId(ids[i])
+                s.baseUrl = p.defaultBaseUrl
+                s.apiPath = p.defaultPath
+                s.model = Providers.pickModelForProvider(s.model, p)
+                s.modelQuick = Providers.pickModelForProvider(s.modelQuick, p)
+                s.modelTitle = Providers.pickModelForProvider(s.modelTitle, p)
+                s.modelTranslate = Providers.pickModelForProvider(s.modelTranslate, p)
+                s.modelOcr = Providers.pickModelForProvider(s.modelOcr, p)
+                s.modelCompress = Providers.pickModelForProvider(s.modelCompress, p)
+            }
         }
     } }
     item { WCard("API Key", if (s.apiKey.isBlank()) "(未设置)" else "已设置 · ${s.apiKey.takeLast(4)}") {
@@ -459,7 +470,7 @@ private fun LazyListScope.assistantRows(s: SettingsStore, vm: SettingsViewModel,
     s.rev
     item { WToggle("自动记忆", s.memoryAuto) { s.memoryAuto = it } }
     item {
-        val mems = vm.memoryStore.list()
+        val mems by vm.memories.observeAsState(emptyList())
         var open by remember { mutableStateOf(false) }
         WCard("记忆", if (mems.isEmpty()) "(空)" else "${mems.size} 条") {
             if (mems.isEmpty()) d.text("记忆", "暂无记忆") else open = true
@@ -492,53 +503,100 @@ private fun quickEditDialog(s: SettingsStore, d: DialogController, existing: Str
 private fun LazyListScope.skillRows(s: SettingsStore, vm: SettingsViewModel, d: DialogController) {
     item {
         val ctx = LocalContext.current
+        val scope = rememberCoroutineScope()
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri ?: return@rememberLauncherForActivityResult
-            runCatching {
-                val name = queryName(ctx, uri) ?: "skill.md"
-                val content = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes()?.toString(Charsets.UTF_8) } ?: ""
-                vm.importSkill(name, content); d.text("导入", "已导入技能:$name")
-            }.onFailure { d.text("导入失败", it.message ?: "") }
+            scope.launch(Dispatchers.IO) {
+                val res = runCatching {
+                    val name = queryName(ctx, uri) ?: "skill.md"
+                    val content = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+                    vm.importSkill(name, content)
+                }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    res.onSuccess { saved -> d.text("导入", "已导入技能:$saved") }
+                        .onFailure { d.text("导入失败", it.message ?: "读取失败") }
+                }
+            }
         }
         WCard("导入技能文件", "需系统文件选择器") {
-            d.confirm("即将离开", "将打开系统文件选择", ok = "继续") { importer.launch(arrayOf("*/*")) }
+            d.confirm("即将离开", "将打开系统文件选择", ok = "继续") {
+                runCatching { importer.launch(arrayOf("*/*")) }
+                    .onFailure { d.text("无法打开", "当前系统无文件选择器，请用「手机同步」导入技能") }
+            }
         }
     }
-    item { WCard("刷新扫描", vm.skillsSummary()) { vm.refreshSkillPrompt(); d.text("扫描", "已扫描 ${vm.skillStore.scan().size} 个技能") } }
-    item { WCard("技能管理", "点击切换启用") {
-        val skills = vm.skillStore.scan()
-        if (skills.isEmpty()) { d.text("技能", "暂无技能"); return@WCard }
-        d.items("技能(点击切换)", skills.map { "${if (it.enabled) "✓" else "○"} ${it.name}" }, { i ->
-            val sk = skills[i]; vm.setSkillEnabled(sk.fileName, !sk.enabled)
-        }, neutral = "删除一个") {
-            val s2 = vm.skillStore.scan()
-            if (s2.isNotEmpty()) d.items("选择要删除的技能", s2.map { it.name }, { i -> vm.deleteSkill(s2[i].fileName) })
+    item {
+        val skills by vm.skills.observeAsState(emptyList())
+        val summary = if (skills.isEmpty()) "(空)" else skills.joinToString("\n") { "${if (it.enabled) "✓" else "○"} ${it.name}" }
+        WCard("刷新扫描", summary) {
+            vm.refreshSkillPrompt()
+            d.text("扫描", "已触发技能重新扫描")
         }
-    } }
+    }
+    item {
+        val skills by vm.skills.observeAsState(emptyList())
+        val scope = rememberCoroutineScope()
+        WCard("技能管理", if (skills.isEmpty()) "暂无技能" else "共 ${skills.size} 个 · 点击切换启用") {
+            if (skills.isEmpty()) { d.text("技能", "暂无技能"); return@WCard }
+            d.items("技能(点击切换)", skills.map { "${if (it.enabled) "✓" else "○"} ${it.name}" }, { i ->
+                val sk = skills[i]
+                scope.launch(Dispatchers.IO) { vm.setSkillEnabled(sk.fileName, !sk.enabled) }
+            }, neutral = "删除一个") {
+                if (skills.isNotEmpty()) d.items("选择要删除的技能", skills.map { it.name }, { i ->
+                    scope.launch(Dispatchers.IO) { vm.deleteSkill(skills[i].fileName) }
+                })
+            }
+        }
+    }
 }
 
 private fun LazyListScope.sessionRows(s: SettingsStore, vm: SettingsViewModel, d: DialogController) {
     item {
         val ctx = LocalContext.current
+        val scope = rememberCoroutineScope()
         val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             uri ?: return@rememberLauncherForActivityResult
-            runCatching {
-                val name = queryName(ctx, uri) ?: "chat.json"
-                val content = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes()?.toString(Charsets.UTF_8) } ?: return@runCatching
-                when (val r = ImportParser.parseString(content, name)) {
-                    is ImportParser.ParseResult.Success -> { vm.importSession(r.messages, r.title); d.text("导入", "已导入 ${r.messages.size} 条") }
-                    is ImportParser.ParseResult.Error -> d.text("导入失败", r.message)
+            scope.launch(Dispatchers.IO) {
+                val outMsg = runCatching {
+                    val name = queryName(ctx, uri) ?: "chat.json"
+                    val tmp = java.io.File(ctx.cacheDir, "import_${System.currentTimeMillis()}_${name.replace(Regex("[^\\w.\\-]"), "_")}")
+                    try {
+                        ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                            tmp.outputStream().use { ins.copyTo(it) }
+                        } ?: return@runCatching "导入失败" to "无法读取所选文件"
+                        when (val r = ImportParser.parse(tmp, name)) {
+                            is ImportParser.ParseResult.Success -> {
+                                vm.importSession(r.messages, r.title)
+                                "导入" to "已导入 ${r.messages.size} 条"
+                            }
+                            is ImportParser.ParseResult.Error -> "导入失败" to r.message
+                        }
+                    } finally {
+                        tmp.delete()
+                    }
+                }.getOrElse { "导入失败" to (it.message ?: "读取失败") }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    d.text(outMsg.first, outMsg.second)
                 }
-            }.onFailure { d.text("导入失败", it.message ?: "") }
+            }
         }
-        WCard("导入聊天记录", "JSON / chatbox / 文本") {
-            d.confirm("即将离开", "将打开系统文件选择", ok = "继续") { importer.launch(arrayOf("*/*")) }
+        WCard("导入聊天记录", "JSON / chatbox(.zip) / 文本") {
+            d.confirm("即将离开", "将打开系统文件选择", ok = "继续") {
+                runCatching { importer.launch(arrayOf("*/*")) }
+                    .onFailure { d.text("无法打开", "当前系统无文件选择器，请用「手机同步」或「粘贴导入」") }
+            }
         }
     }
-    item { val briefs = vm.sessionStore.briefs()
-        WCard("会话列表", "${briefs.size} 个 · ${vm.sessionsSize.value}") {
+    item {
+        val briefs by vm.briefs.observeAsState(emptyList())
+        val sizeText by vm.sessionsSize.observeAsState("")
+        val scope = rememberCoroutineScope()
+        WCard("会话列表", "${briefs.size} 个" + if (sizeText.isNotBlank()) " · $sizeText" else "") {
             if (briefs.isEmpty()) { d.text("会话", "暂无会话"); return@WCard }
-            d.items("会话(点击删除)", briefs.map { "${it.title.take(12)} · ${it.msgCount}条" }, { i -> vm.deleteSession(briefs[i].id) })
+            d.items("会话(点击删除)", briefs.map { "${it.title.take(12)} · ${it.msgCount}条" }, { i ->
+                val targetId = briefs[i].id
+                scope.launch(Dispatchers.IO) { vm.deleteSession(targetId) }
+            })
         }
     }
     item { val scope = rememberCoroutineScope()
@@ -551,11 +609,21 @@ private fun LazyListScope.sessionRows(s: SettingsStore, vm: SettingsViewModel, d
             }
         }
     }
-    item { WCard("粘贴导入(手表端)", "") {
-        d.input("粘贴聊天 JSON/文本", "", ml = true, ok = "导入") { t ->
-            d.text("导入结果", if (t.isBlank()) "内容为空" else vm.importFromText(t, "paste.json"))
+    item {
+        val scope = rememberCoroutineScope()
+        WCard("粘贴导入(手表端)", "") {
+            d.input("粘贴聊天 JSON/文本", "", ml = true, ok = "导入") { t ->
+                if (t.isBlank()) {
+                    d.text("导入结果", "内容为空")
+                } else {
+                    scope.launch(Dispatchers.IO) {
+                        val msg = vm.importFromText(t, "paste.json")
+                        kotlinx.coroutines.withContext(Dispatchers.Main) { d.text("导入结果", msg) }
+                    }
+                }
+            }
         }
-    } }
+    }
 }
 
 private fun LazyListScope.backupRows(s: SettingsStore, vm: SettingsViewModel, d: DialogController) {
@@ -574,8 +642,11 @@ private fun LazyListScope.backupRows(s: SettingsStore, vm: SettingsViewModel, d:
 }
 
 private fun LazyListScope.storageRows(s: SettingsStore, vm: SettingsViewModel, d: DialogController) {
-    item { WCard("缓存详情", vm.cacheInfo.value ?: "") { vm.refreshSizes() } }
-    // 文件删除移出主线程,避免 ANR(H10)
+    item {
+        val info by vm.cacheInfo.observeAsState("")
+        WCard("缓存详情", info.ifBlank { "统计中…" }) { vm.refreshSizes() }
+    }
+    // 文件删除移出主线程，避免卡顿
     item { val scope = rememberCoroutineScope()
         WCard("清理缓存", "只清临时文件;保留日志与更新包") {
             d.confirm("清理缓存", "删除临时文件,不影响会话和设置") {
@@ -674,7 +745,13 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
             }
         }
 
-        WCard("版本 ${s.versionName}", "检查更新") {
+        val gate = remember { UpdateFlowGate() }
+        var checking by remember { mutableStateOf(false) }
+
+        WCard("版本 ${s.versionName}", if (checking) "正在检查更新…" else "检查更新") {
+            val token = gate.tryStartCheck()
+            if (token < 0L) return@WCard
+            checking = true
             val repo = UpdateRepository(s)
             io.github.xhr666.wristchat.data.AppLog.i("upd", "check start v=${s.versionName}")
             scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -682,34 +759,50 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                     val r = repo.check()
                     s.lastUpdateCheck = System.currentTimeMillis()
                     val logTag = when (r) {
-                        is UpdateResult.Found -> "found ${r.info.tagName}"
+                        is UpdateResult.Found -> "found ${r.info.tagName} size=${r.info.apkSize}"
                         is UpdateResult.UpToDate -> "up-to-date"
                         is UpdateResult.NoApk -> "no-apk ${r.latest}"
                         is UpdateResult.Error -> "error ${r.message}"
                     }
                     io.github.xhr666.wristchat.data.AppLog.i("upd", "check=$logTag")
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        checking = false
+                        if (!gate.canShowResult(token)) return@withContext
                         when (r) {
                             is UpdateResult.Found -> {
+                                if (!gate.enterPrompt(token)) return@withContext
                                 resultTitle = "更新 ${r.info.tagName}"
-                                d.confirm("发现新版本 ${r.info.tagName}",
+                                d.confirm(
+                                    "发现新版本 ${r.info.tagName}",
                                     "当前:${s.versionName} → ${r.info.tagName}\n${shortNote(r.info.body)}",
-                                    ok = "下载更新") {
+                                    ok = "下载更新",
+                                    onCancel = { gate.finish() },
+                                ) {
+                                    if (!gate.tryStartDownload()) return@confirm
                                     io.github.xhr666.wristchat.data.AppLog.i("upd", "user taps download")
                                     progLabel = null
                                     prog = -1
                                     downloadRepo = repo
+                                    val lastUiMs = java.util.concurrent.atomic.AtomicLong(0L)
+                                    val lastPct = java.util.concurrent.atomic.AtomicInteger(-2)
                                     job = scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                         try {
                                             val out = installRelease(ctx, repo, r.info) { done, total ->
-                                                scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                                                    prog = if (total > 0) (done * 100 / total).toInt() else -1
+                                                val pct = if (total > 0) ((done * 100) / total).toInt().coerceIn(0, 100) else -1
+                                                val nowMs = System.currentTimeMillis()
+                                                if (pct != lastPct.get() && (nowMs - lastUiMs.get() >= 120L || pct == 100)) {
+                                                    lastUiMs.set(nowMs)
+                                                    lastPct.set(pct)
+                                                    scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                                                        if (prog != null) prog = pct
+                                                    }
                                                 }
                                             }
                                             io.github.xhr666.wristchat.data.AppLog.i("upd", "outcome: $out")
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                                 prog = null
                                                 cachedKey++
+                                                gate.finish()
                                                 when (out) {
                                                     is InstallOutcome.Done -> { cachedKey++; d.text(resultTitle, out.text) }
                                                     is InstallOutcome.Failed -> d.text("更新失败", out.text)
@@ -721,27 +814,32 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                                 prog = null
                                                 cachedKey++
+                                                gate.finish()
                                                 d.text("已取消", "下载已取消。已下载的部分会保留,下次点更新可续传。")
                                             }
                                             throw e
                                         } catch (e: Exception) {
-                                            io.github.xhr666.wristchat.data.AppLog.i("upd", "err $e")
+                                            io.github.xhr666.wristchat.data.AppLog.i("upd", "err ${e.javaClass.simpleName}: ${e.message}")
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                prog = null; d.text("更新失败", e.message ?: "未知错误")
+                                                prog = null
+                                                gate.finish()
+                                                d.text("更新失败", UpdateTransfer.describeException(e))
                                             }
                                         }
                                     }
                                 }
                             }
-                            is UpdateResult.UpToDate -> d.text("更新", "已是最新(${r.latest})")
-                            is UpdateResult.NoApk -> d.text("更新", "发现 ${r.latest},但无 APK 资产")
-                            is UpdateResult.Error -> d.text("更新失败", r.message)
+                            is UpdateResult.UpToDate -> { gate.finish(); d.text("更新", "已是最新(${r.latest})") }
+                            is UpdateResult.NoApk -> { gate.finish(); d.text("更新", "发现 ${r.latest},但无 APK 资产") }
+                            is UpdateResult.Error -> { gate.finish(); d.text("更新失败", r.message) }
                         }
                     }
                 } catch (e: Exception) {
-                    io.github.xhr666.wristchat.data.AppLog.i("upd", "check err $e")
+                    io.github.xhr666.wristchat.data.AppLog.i("upd", "check err ${e.javaClass.simpleName}: ${e.message}")
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        d.text("更新失败", e.message ?: "未知错误")
+                        checking = false
+                        gate.finish()
+                        d.text("更新失败", UpdateTransfer.describeException(e))
                     }
                 }
             }
@@ -767,6 +865,7 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                     prog = null
                     progLabel = null
                     cachedKey++
+                    gate.finish()
                 },
                 dismissText = "取消",
                 onDismissButton = {
@@ -775,6 +874,7 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                     prog = null
                     progLabel = null
                     cachedKey++
+                    gate.finish()
                 },
             ) {
                 Text(progLabel ?: (if (p < 0) "连接中…" else "下载中 $p%"),
@@ -806,7 +906,9 @@ private fun LazyListScope.aboutRows(d: DialogController) {
         val ctx = LocalContext.current
         WCard("开源仓库", "github.com/XHR666/wristchat") {
             d.confirm("即将离开", "将打开浏览器", ok = "继续") {
-                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://github.com/XHR666/wristchat")))
+                runCatching {
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://github.com/XHR666/wristchat")))
+                }.onFailure { d.text("无法打开", "当前设备未安装浏览器") }
             }
         }
     }
@@ -907,7 +1009,9 @@ private fun SponsorPage(onBack: () -> Unit) {
                 Text("爱发电", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 Text(url, color = c.accent, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).clickable {
                     dialogs.confirm("即将离开", "将打开浏览器", ok = "继续") {
-                        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                        runCatching {
+                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                        }.onFailure { dialogs.text("无法打开", "当前设备未安装浏览器") }
                     }
                 })
                 Text("复制链接", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp).clickable {
@@ -919,4 +1023,21 @@ private fun SponsorPage(onBack: () -> Unit) {
         }
     }
     WDialogHost(dialogs)
+}
+
+/** 浮点缩放档位最近邻匹配（容差匹配避免 1.0500001f 落回首项）。 */
+object ScaleOptionMatch {
+    fun nearestIndex(options: List<Float>, current: Float): Int {
+        if (options.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDiff = Float.MAX_VALUE
+        options.forEachIndexed { idx, v ->
+            val diff = kotlin.math.abs(v - current)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
 }

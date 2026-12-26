@@ -1335,4 +1335,115 @@ class EngineeringRulesTest {
         assertEquals("helper_1.md", io.github.xhr666.wristchat.data.SkillStore.nextAvailableName(setOf("helper.md"), "helper.md"))
         assertEquals("helper_2.md", io.github.xhr666.wristchat.data.SkillStore.nextAvailableName(setOf("helper.md", "helper_1.md"), "helper.md"))
     }
+
+    @Test fun `U1 检查更新单飞门控防重复弹窗且下载中禁止重入`() {
+        val gate = io.github.xhr666.wristchat.data.UpdateFlowGate()
+        // 首次点击检查更新获批，弹窗弹出前再次点击必须被拒绝
+        val t1 = gate.tryStartCheck()
+        assertTrue("首次检查应允许启动", t1 > 0L)
+        assertTrue(gate.isBusy())
+        assertEquals(-1L, gate.tryStartCheck())
+        assertEquals(-1L, gate.tryStartCheck())
+
+        // 过期令牌不能覆盖当前状态
+        assertFalse(gate.canShowResult(t1 - 1))
+        assertTrue(gate.canShowResult(t1))
+
+        // 进入弹窗确认阶段：弹窗未关闭前再次点击检查更新仍被拒绝
+        gate.enterPrompt(t1)
+        assertEquals(-1L, gate.tryStartCheck())
+
+        // 点击下载进入下载态：不能重复启动第二次下载，也不能再触发检查更新
+        assertTrue(gate.tryStartDownload())
+        assertFalse("下载中禁止重入第二次下载", gate.tryStartDownload())
+        assertEquals(-1L, gate.tryStartCheck())
+
+        // 下载结束或取消复位后，才能再次发起检查
+        gate.finish()
+        assertFalse(gate.isBusy())
+        val t2 = gate.tryStartCheck()
+        assertTrue("复位后应允许重新检查", t2 > t1)
+    }
+
+    @Test fun `U2 应用内更新支持多候选地址重定向断点续传与精确错误归因`() {
+        val u = io.github.xhr666.wristchat.data.UpdateTransfer
+        // 1. 候选地址包含浏览器下载直链与 GitHub API 资产回退地址，去重且过滤空白
+        val cands = u.candidateUrls(
+            browserUrl = "https://github.com/XHR666/wristchat/releases/download/v0.8.31-rc1/app.apk",
+            apiUrl = "https://api.github.com/repos/XHR666/wristchat/releases/assets/941171477",
+        )
+        assertEquals(2, cands.size)
+        assertTrue(u.isGitHubApiUrl(cands[1]))
+        assertFalse(u.isGitHubApiUrl(cands[0]))
+
+        // 2. 重定向状态码识别（含 307/308）与相对 Location 解析
+        assertTrue(u.isRedirect(302))
+        assertTrue(u.isRedirect(307))
+        assertTrue(u.isRedirect(308))
+        assertFalse(u.isRedirect(200))
+        assertEquals(
+            "https://release-assets.githubusercontent.com/pkg.apk",
+            u.resolveRedirect("https://github.com/a/b", "https://release-assets.githubusercontent.com/pkg.apk"),
+        )
+        assertEquals(
+            "https://github.com/new/path.apk",
+            u.resolveRedirect("https://github.com/a/b", "/new/path.apk"),
+        )
+
+        // 3. 断点续传与 HTTP 200 进度计算：206 续传累加已有字节，200 整包从 0 算起
+        assertEquals(1024L, u.resumeOffset(existingBytes = 1024L, expectedSize = 4096L, allowResume = true))
+        assertEquals(0L, u.resumeOffset(existingBytes = 4096L, expectedSize = 4096L, allowResume = true))
+        assertEquals(1024L to 4096L, u.initialProgress(code = 206, existingBytes = 1024L, contentLength = 3072L))
+        assertEquals(0L to 4096L, u.initialProgress(code = 200, existingBytes = 1024L, contentLength = 4096L))
+
+        // 4. 完整文件判定（含 expectedSize，避免无 sha256 时误装残包）
+        assertFalse(u.isCompleteFile(actualSize = 1024L, expectedSize = 4096L))
+        assertTrue(u.isCompleteFile(actualSize = 4096L, expectedSize = 4096L))
+
+        // 5. 错误信息可读归因，不再吞成无信息的“失败”
+        assertTrue(u.describeHttpError(403).contains("403"))
+        assertTrue(u.describeException(java.net.SocketTimeoutException("timeout")).contains("超时"))
+        assertTrue(u.describeException(javax.net.ssl.SSLHandshakeException("handshake")).contains("SSL"))
+        assertTrue(u.describeException(java.net.UnknownHostException("host")).contains("域名"))
+    }
+
+    @Test fun `U3 运行日志必须倒序展示最新行且不截断尾部新日志`() {
+        // 1. 无 === 分隔符的运行日志（app.log）：200 行时必须从最新第 200 行排在最前，不能只截最旧 60 行
+        val runLog = (1..200).joinToString("\n") { i -> "12:30:${"%02d".format(i % 60)} [upd] event-$i" }
+        val runEntries = io.github.xhr666.wristchat.ui.screens.LogFormat.splitEntries(runLog)
+        assertTrue("运行日志应拆分多条展示", runEntries.size >= 100)
+        assertTrue("最新一条 event-200 必须排在第一条: ${runEntries.first()}", runEntries.first().first().contains("event-200"))
+        assertFalse("最旧的 event-1 不应顶在最前面", runEntries.first().first().contains("event-1\n"))
+
+        // 2. 含 === 分隔符的崩溃/ANR 日志：保持按条切分，最新一条排最前
+        val crashLog = "=== 2026-12-25 10:00 ===\nerr-old\n=== 2026-12-26 12:30 ===\nerr-new"
+        val crashEntries = io.github.xhr666.wristchat.ui.screens.LogFormat.splitEntries(crashLog)
+        assertEquals(2, crashEntries.size)
+        assertTrue(crashEntries[0][0].contains("2026-12-26"))
+        assertEquals("err-new", crashEntries[0][1])
+    }
+
+    @Test fun `U4 非 DeepSeek 服务商请求不携带专属字段且路径与模型自动规范化`() {
+        // 1. 路径缺少前导斜杠时自动补齐
+        assertEquals("/chat/completions", io.github.xhr666.wristchat.data.Providers.normalizePath("chat/completions"))
+        assertEquals("/v1/chat/completions", io.github.xhr666.wristchat.data.Providers.normalizePath(" /v1/chat/completions "))
+        assertEquals("", io.github.xhr666.wristchat.data.Providers.normalizePath("   "))
+
+        // 2. 切换服务商时，旧模型不在新服务商列表内必须切到新服务商默认模型
+        val qwen = io.github.xhr666.wristchat.data.Providers.byId(io.github.xhr666.wristchat.data.Providers.QWEN)
+        assertEquals("qwen-max", io.github.xhr666.wristchat.data.Providers.pickModelForProvider("deepseek-flash", qwen))
+        assertEquals("qwen-turbo", io.github.xhr666.wristchat.data.Providers.pickModelForProvider("qwen-turbo", qwen))
+        val custom = io.github.xhr666.wristchat.data.Providers.byId(io.github.xhr666.wristchat.data.Providers.CUSTOM)
+        assertEquals("my-local-model", io.github.xhr666.wristchat.data.Providers.pickModelForProvider("my-local-model", custom))
+
+        // 3. 只有 DeepSeek 服务商发送 thinking/reasoning_effort 字段，其它 OpenAI 兼容服务商不发送
+        assertTrue(io.github.xhr666.wristchat.data.Providers.supportsDeepSeekThinking(io.github.xhr666.wristchat.data.Providers.DEEPSEEK))
+        assertFalse(io.github.xhr666.wristchat.data.Providers.supportsDeepSeekThinking(io.github.xhr666.wristchat.data.Providers.QWEN))
+        assertFalse(io.github.xhr666.wristchat.data.Providers.supportsDeepSeekThinking(io.github.xhr666.wristchat.data.Providers.CUSTOM))
+
+        // 4. 缩放档位浮点容差匹配（避免 1.0500001f 匹配失败高亮 0.90）
+        val opts = (0 until 9).map { 0.9f + it * 0.05f }
+        assertEquals(3, io.github.xhr666.wristchat.ui.screens.ScaleOptionMatch.nearestIndex(opts, 1.05f))
+        assertEquals(2, io.github.xhr666.wristchat.ui.screens.ScaleOptionMatch.nearestIndex(opts, 1.00f))
+    }
 }

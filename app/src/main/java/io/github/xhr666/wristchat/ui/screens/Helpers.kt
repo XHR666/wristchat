@@ -29,25 +29,33 @@ suspend fun installRelease(
 ): InstallOutcome {
     val dir = java.io.File(ctx.cacheDir, "updates").apply { mkdirs() }
     val target = java.io.File(dir, info.apkName ?: "update.apk")
-    // 已下载完整且哈希通过 → 直接安装
-    if (target.exists() && target.length() > 0 && repo.verifySha256(info.sha256, target)) {
+    val urls = io.github.xhr666.wristchat.data.UpdateTransfer.candidateUrls(info.apkUrl, info.apkApiUrl)
+    // 只有本地文件大小完整且哈希通过才直接安装，防止无 sha256 时误装残包
+    if (io.github.xhr666.wristchat.data.UpdateTransfer.isCompleteFile(target.length(), info.apkSize) &&
+        repo.verifySha256(info.sha256, target, info.sha256ApiUrl)
+    ) {
         return doInstall(ctx, target)
     }
-    val note = if (target.exists() && target.length() > 0) "(有 ${target.length() / 1024}KB 部分,将续传)" else ""
-    if (!repo.download(info.apkUrl ?: "", target, onProgress)) {
-        return InstallOutcome.Failed(
-            if (target.exists() && target.length() > 0)
-                "下载中断,已保留 ${target.length() / 1024}KB\n恢复网络后重新下载会断点续传$note"
-            else "下载失败,请重试"
-        )
+    when (val dl = repo.downloadWithReason(urls, target, info.apkSize, onProgress)) {
+        is io.github.xhr666.wristchat.data.DownloadResult.Ok -> Unit
+        is io.github.xhr666.wristchat.data.DownloadResult.Failed -> {
+            return InstallOutcome.Failed(
+                if (target.exists() && target.length() > 0)
+                    "下载中断(${dl.reason})\n已保留 ${target.length() / 1024}KB，下次点击可断点续传"
+                else "下载失败(${dl.reason})\n请检查网络后重试"
+            )
+        }
     }
-    if (!repo.verifySha256(info.sha256, target)) {
+    if (!repo.verifySha256(info.sha256, target, info.sha256ApiUrl)) {
         // 多见于续传拼接出的坏包:删掉整包,干净重下一次(只重试一次)
         target.delete()
-        val ok = repo.download(info.apkUrl ?: "", target, onProgress) && repo.verifySha256(info.sha256, target)
+        val retry = repo.downloadWithReason(urls, target, info.apkSize, onProgress)
+        val ok = retry is io.github.xhr666.wristchat.data.DownloadResult.Ok &&
+            repo.verifySha256(info.sha256, target, info.sha256ApiUrl)
         if (!ok) {
             target.delete()
-            return InstallOutcome.Failed("下载校验失败(已重新下载一次),请稍后再试")
+            val reason = (retry as? io.github.xhr666.wristchat.data.DownloadResult.Failed)?.reason ?: "SHA-256 校验不一致"
+            return InstallOutcome.Failed("下载校验失败($reason)，请稍后再试")
         }
     }
     return doInstall(ctx, target)

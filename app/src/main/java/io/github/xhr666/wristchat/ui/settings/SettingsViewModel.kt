@@ -34,6 +34,15 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val _sessionsSize = MutableLiveData("")
     val sessionsSize: LiveData<String> = _sessionsSize
 
+    private val _briefs = MutableLiveData<List<SessionStore.SessionBrief>>(emptyList())
+    val briefs: LiveData<List<SessionStore.SessionBrief>> = _briefs
+
+    private val _skills = MutableLiveData<List<io.github.xhr666.wristchat.data.Skill>>(emptyList())
+    val skills: LiveData<List<io.github.xhr666.wristchat.data.Skill>> = _skills
+
+    private val _memories = MutableLiveData<List<io.github.xhr666.wristchat.data.MemoryItem>>(emptyList())
+    val memories: LiveData<List<io.github.xhr666.wristchat.data.MemoryItem>> = _memories
+
     init {
         refreshSkillPrompt()
     }
@@ -61,9 +70,15 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val occupied = sesBytes + attachBytes
         if (!SessionAccounts.shouldWarn(occupied)) settings.storageWarnDismissed = false
         _sessionWarn.postValue(SessionAccounts.shouldWarn(occupied) && !settings.storageWarnDismissed)
+        val memList = memoryStore.list()
+        val skillList = skillStore.scan()
+        val briefList = sessionStore.briefs()
         val memBytes = memoryStore.sizeBytes()
         val skillBytes = skillStore.totalSizeBytes()
         val tempCache = legacyTempCacheSize()
+        _memories.postValue(memList)
+        _skills.postValue(skillList)
+        _briefs.postValue(briefList)
         _sessionsSize.postValue(human(sesBytes))
         _cacheInfo.postValue("临时缓存:${human(tempCache)} · 会话:${human(sesBytes)} · 记忆:${human(memBytes)} · 技能:${human(skillBytes)}")
     }
@@ -169,7 +184,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun importFromFolder(): List<String> {
         val dir = File(getApplication<Application>().filesDir, "import").apply { mkdirs() }
         val imported = mutableListOf<String>()
-        dir.listFiles()?.filter { it.isFile && it.name.endsWith(".json", ignoreCase = true) || it.isFile && it.name.endsWith(".txt", ignoreCase = true) }
+        dir.listFiles()?.filter {
+            it.isFile && (
+                it.name.endsWith(".json", ignoreCase = true) ||
+                    it.name.endsWith(".txt", ignoreCase = true) ||
+                    it.name.endsWith(".zip", ignoreCase = true)
+                )
+        }
             ?.forEach { f ->
                 when (val r = io.github.xhr666.wristchat.data.ImportParser.parse(f, f.name)) {
                     is io.github.xhr666.wristchat.data.ImportParser.ParseResult.Success -> {

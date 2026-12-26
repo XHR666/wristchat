@@ -45,12 +45,14 @@ object Crypto {
 
     fun decrypt(encoded: String): String {
         if (encoded.isEmpty()) return ""
-        val parts = encoded.split(":")
-        if (parts.size != 2) return ""
-        val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-        val data = Base64.decode(parts[1], Base64.NO_WRAP)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-        return String(cipher.doFinal(data), Charsets.UTF_8)
+        return runCatching {
+            val parts = encoded.split(":")
+            if (parts.size != 2) return ""
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val data = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(data), Charsets.UTF_8)
+        }.getOrDefault("")
     }
 }

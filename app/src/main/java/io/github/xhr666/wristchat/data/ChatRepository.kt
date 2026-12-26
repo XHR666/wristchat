@@ -146,14 +146,17 @@ class ChatRepository(
             put("model", model)
             put("messages", messages)
             if (settings.maxTokens > 0) put("max_tokens", settings.maxTokens)   // 0 = 不限制(留空)
-            // 官方文档(guides/thinking_mode):
-            //   思考开关 = {"thinking":{"type":"enabled"|"disabled"}}(默认 enabled,必须显式 disabled 才能关)
-            //   思考强度 = 顶层 "reasoning_effort": "low"|"high"|"max"(原来误写在 thinking 里,一直没生效)
-            if (settings.thinkingEnabled) {
-                put("thinking", JSONObject().apply { put("type", "enabled") })
-                put("reasoning_effort", settings.reasoningEffort)
+            // DeepSeek 专属思考字段仅对 DeepSeek 发送，避免其它 OpenAI 兼容接口报 400
+            if (Providers.supportsDeepSeekThinking(settings.providerId)) {
+                if (settings.thinkingEnabled) {
+                    put("thinking", JSONObject().apply { put("type", "enabled") })
+                    put("reasoning_effort", settings.reasoningEffort)
+                } else {
+                    put("thinking", JSONObject().apply { put("type", "disabled") })
+                    put("temperature", settings.temperature.toDouble())
+                    put("top_p", settings.topP.toDouble())
+                }
             } else {
-                put("thinking", JSONObject().apply { put("type", "disabled") })
                 put("temperature", settings.temperature.toDouble())
                 put("top_p", settings.topP.toDouble())
             }
@@ -378,11 +381,13 @@ class ChatRepository(
             .put("stream", true)
             .put("stream_options", JSONObject().put("include_usage", true))
         if (settings.maxTokens > 0) body.put("max_tokens", settings.maxTokens)
-        if (settings.thinkingEnabled) {
-            body.put("thinking", JSONObject().put("type", "enabled"))
-            body.put("reasoning_effort", settings.reasoningEffort)
-        } else {
-            body.put("thinking", JSONObject().put("type", "disabled"))
+        if (Providers.supportsDeepSeekThinking(settings.providerId)) {
+            if (settings.thinkingEnabled) {
+                body.put("thinking", JSONObject().put("type", "enabled"))
+                body.put("reasoning_effort", settings.reasoningEffort)
+            } else {
+                body.put("thinking", JSONObject().put("type", "disabled"))
+            }
         }
         val acc = StringBuilder()
         val reason = StringBuilder()
@@ -514,7 +519,9 @@ class ChatRepository(
                 messages.forEach { m -> put(JSONObject().put("role", m.role).put("content", m.content)) }
             })
             put("max_tokens", 1024)
-            put("thinking", JSONObject().apply { put("type", "disabled") })
+            if (Providers.supportsDeepSeekThinking(settings.providerId)) {
+                put("thinking", JSONObject().apply { put("type", "disabled") })
+            }
         }
         val (code, text) = try {
             withContext(Dispatchers.IO) { Http.postJson(baseUrl + path, body.toString(), apiKey, timeoutMs = Http.READ_TIMEOUT_CHAT) }
@@ -543,7 +550,9 @@ class ChatRepository(
                 put(JSONObject().put("role", "user").put("content", "请给出标题"))
             })
             put("max_tokens", 32)
-            put("thinking", JSONObject().apply { put("type", "disabled") })
+            if (Providers.supportsDeepSeekThinking(settings.providerId)) {
+                put("thinking", JSONObject().apply { put("type", "disabled") })
+            }
         }
         val (code, text) = try {
             withContext(Dispatchers.IO) { Http.postJson(provider.defaultBaseUrl + provider.defaultPath, body.toString(), key, timeoutMs = Http.READ_TIMEOUT_QUICK) }

@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 2026-12-26 · v0.8.32(授权发布)
+- 版本:versionCode 72 / versionName 0.8.32
+- 应用内更新下载修复：显式处理 `301/302/303/307/308` 重定向链、补齐 `User-Agent` 与 `Accept-Encoding: identity`、仅对 `api.github.com` 携带 `Accept: application/octet-stream`、新增 GitHub API 资产下载与 `.sha256` 双通道回退及 16 KB 流式哈希校验；修复首次断点续传误清残包、`HTTP 416` 死循环、`HTTP 200` 进度错位与无 `.sha256` 时未校验 `apkSize` 导致误装残包的问题；完整记录并展示下载失败具体原因
+- 检查更新防重复弹窗：新增单飞状态门控（`UpdateFlowGate`），检查期间显示「正在检查更新…」并屏蔽重复点击，杜绝连点弹出多个确认框或并发写入同一安装包
+- 运行日志查看修复：`LogViewerScreen` 对不含 `===` 分隔符的运行日志（`app.log`）改为按行倒序展示最新 150 条（修复旧版只截最旧 60 行看不到最新日志的问题），并收紧圆屏四周内边距
+- 全功能可用性加固：修复设置页导入 `.zip`（Chatbox 备份）错走文本解析与主线程读写，`filesDir/import/` 支持 `.zip`；设置页缓存/会话/技能/记忆改用 `observeAsState` 实时刷新并移出主线程扫盘；切换非 DeepSeek 服务商自动联动切换默认模型、非 DeepSeek 接口屏蔽专属 `thinking`/`reasoning_effort` 字段并规范化 API 路径前导斜杠；手机同步与手表端统一 `systemPrompt`；字体大小选项改用浮点容差匹配；为缺少文件选择器/浏览器的系统及 `Crypto.decrypt` 密钥失效增加安全兜底
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 97 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.31 为 93 / 0 / 0；隔离副本 4 组变异自证 M15–M18 期望红集 == 实际红集）
+- 未验:真机（手表端应用内更新下载、多服务商请求与全功能交互）
+
 ## 2026-12-25 · v0.8.31(授权发布)
 - 版本:versionCode 71 / versionName 0.8.31
 - ASCII / Unicode 字符画与宽代码块：围栏 ASCII 框图、无围栏 Unicode 盒绘/块元素/盲文点阵及宽代码块拆成等宽不换行横滑块
