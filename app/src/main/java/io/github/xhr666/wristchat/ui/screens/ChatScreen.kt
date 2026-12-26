@@ -82,9 +82,9 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     val thinkStart by vm.thinkStartMs.observeAsState(0L)
     val sending by vm.sending.observeAsState(false)
     val totalCount = remember(frame, session) { session?.messages?.size ?: 0 }
-    // Markwon 全屏共享一份,避免每条消息各自初始化插件链(内存/耗时)
+    // Markwon 全进程复用一份,避免每次进聊天页在主线程重建插件链
     val screenCtx = LocalContext.current
-    val markwon = remember { Markwon.create(screenCtx) }
+    val markwon = remember(screenCtx) { RichText.markwon(screenCtx) }
     // 列表倒序:第 0 项就是最后一条,打开时已经在底部,不会从顶上滚下来。
     val sessionId = session?.id
     var visibleLimit by remember(sessionId) { mutableIntStateOf(io.github.xhr666.wristchat.data.MessageWindow.INITIAL) }
@@ -193,7 +193,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                 state = listState,
                 reverseLayout = true,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = LocalRoundBottom.current),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = LocalRoundBottom.current),
             ) {
                 itemsIndexed(
                     visibleReversed,
@@ -890,24 +890,68 @@ private fun DiagramBlock(kind: RichDoc.DiagramKind, source: String, color: Int, 
 @Composable
 private fun CodeScrollBlock(block: RichDoc.RenderBlock.Code, color: Int, settings: SettingsStore) {
     val c = LocalWrist.current
+    val ctx = LocalContext.current
     val wrap = !block.isAsciiArt && settings.codeWrap
     val scrollState = rememberScrollState()
+    var copied by remember(block.content) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1800)
+            copied = false
+        }
+    }
+    val headerTitle = remember(block.lang, block.isAsciiArt) {
+        io.github.xhr666.wristchat.data.CodeBlockHeader.title(block.lang, block.isAsciiArt)
+    }
     Column(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp)
-            .background(c.bg.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .background(c.bg.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
             .border(1.dp, c.border, RoundedCornerShape(8.dp))
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .padding(horizontal = 7.dp, vertical = 5.dp),
     ) {
-        if (block.lang.isNotBlank() && block.lang != "unicode" && block.lang != "ascii") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                block.lang,
+                headerTitle,
                 color = c.hint,
                 fontSize = 10.sp,
-                modifier = Modifier.padding(bottom = 2.dp),
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (copied) "已复制" else "复制",
+                color = if (copied) c.accent else c.text,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (copied) c.accent.copy(alpha = 0.18f) else c.surface)
+                    .border(
+                        1.dp,
+                        if (copied) c.accent.copy(alpha = 0.55f) else c.border,
+                        RoundedCornerShape(6.dp),
+                    )
+                    .clickable {
+                        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                            as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("code", block.content))
+                        copied = true
+                        android.widget.Toast.makeText(ctx, "已复制代码", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.6f)))
+        Spacer(Modifier.height(4.dp))
         val textMod = if (wrap) {
             Modifier.fillMaxWidth()
         } else {

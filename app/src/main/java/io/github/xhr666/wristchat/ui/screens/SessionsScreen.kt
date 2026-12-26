@@ -56,7 +56,7 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
                     top = LocalListCenterPad.current,
                     bottom = LocalListBottomPad.current),
             ) {
-                itemsIndexed(sessions) { _, s ->
+                itemsIndexed(sessions, key = { _, s -> s.id }) { _, s ->
                     WCard(
                             title = s.title.ifBlank { "新会话" },
                             value = sub(s),

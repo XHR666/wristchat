@@ -12,6 +12,15 @@ object RimScroll {
     const val TRACK_COLOR = 0xFF46464A
     const val THUMB_COLOR = 0xFFD7DCE1
 
+    data class Palette(val track: Long, val thumb: Long)
+
+    /** 按主题亮度分离轨道与滑块配色：亮色用柔和半透明浅轨 + 深灰滑块，避免浅白滑块叠深色不透明底轨产生边缘黑缝与锯齿。 */
+    fun palette(isLight: Boolean): Palette = if (isLight) {
+        Palette(track = 0x26101418, thumb = 0xFF475361)
+    } else {
+        Palette(track = 0x38D7DCE1, thumb = 0xFFD7DCE1)
+    }
+
     fun thumb(progress: Float, visibleRatio: Float): Pair<Float, Float> {
         val p = progress.coerceIn(0f, 1f)
         val len = (visibleRatio.coerceIn(0f, 1f) * TRACK_SWEEP).coerceIn(7f, TRACK_SWEEP)
@@ -90,6 +99,8 @@ object RimScroll {
         afterPad: Int,
         knownSizes: Map<Int, Int>,
         fromEnd: Boolean,
+        canScrollBackward: Boolean = true,
+        canScrollForward: Boolean = true,
     ): Pair<Float, Float>? {
         if (total <= 0 || viewport <= 0) return null
         val positiveSizes = knownSizes.values.filter { it > 0 }
@@ -109,8 +120,14 @@ object RimScroll {
         offsetPx += firstOffset.toFloat().coerceIn(0f, curSize)
 
         val scrollable = rangePx - viewport.toFloat()
-        if (scrollable <= 1f) return null
-        var p = (offsetPx / scrollable).coerceIn(0f, 1f)
+        val canScroll = canScrollBackward || canScrollForward
+        if (scrollable <= 1f && !canScroll) return null
+        var p = when {
+            !canScrollForward && canScrollBackward -> 1f
+            !canScrollBackward && canScrollForward -> 0f
+            scrollable <= 1f -> 0f
+            else -> (offsetPx / scrollable).coerceIn(0f, 1f)
+        }
         if (fromEnd) p = 1f - p
         // 使用固定弧长避免不同高度消息入屏时滑块长度本身抖动伸缩
         val len = 16f

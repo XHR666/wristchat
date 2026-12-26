@@ -108,7 +108,7 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
                 when (name) {
                     "crash" -> app.crashLogText()
                     "anr" -> app.anrLogText()
-                    "app" -> io.github.xhr666.wristchat.data.AppLog.read()
+                    "app" -> io.github.xhr666.wristchat.data.AppLog.read(100_000)
                     else -> "(未知日志:$name)"
                 }
             },
@@ -241,6 +241,21 @@ private fun configJson(s: SettingsStore, vm: SettingsViewModel): String = org.js
     put("maxTokens", s.maxTokens); put("thinking", s.thinkingEnabled)
     put("effort", s.reasoningEffort); put("model", s.model)
     put("provider", s.providerId); put("baseUrl", s.baseUrl); put("apiPath", s.apiPath)
+    val provArr = org.json.JSONArray()
+    io.github.xhr666.wristchat.data.SyncProviderMeta.entries { id -> s.providerKey(id).isNotBlank() }.forEach { entry ->
+        provArr.put(org.json.JSONObject().apply {
+            put("id", entry.id)
+            put("name", entry.name)
+            put("label", entry.label)
+            put("defaultBaseUrl", entry.defaultBaseUrl)
+            put("defaultPath", entry.defaultPath)
+            put("defaultModel", entry.defaultModel)
+            put("models", org.json.JSONArray(entry.models))
+            put("hasKey", entry.hasKey)
+            put("isCustom", entry.isCustom)
+        })
+    }
+    put("providers", provArr)
     put("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
     put("quickInputs", org.json.JSONArray(s.getQuickInputs()))
     val skillArr = org.json.JSONArray()
@@ -263,10 +278,25 @@ private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: Strin
         s.maxTokens = o.optInt("maxTokens", s.maxTokens).let { if (it <= 0) 0 else it.coerceAtMost(1_000_000) }
         s.thinkingEnabled = o.optBoolean("thinking", true)
         s.reasoningEffort = o.optString("effort", "low")
-        s.model = o.optString("model", s.model)
-        s.providerId = o.optString("provider", s.providerId)
-        s.baseUrl = o.optString("baseUrl", s.baseUrl)
-        s.apiPath = o.optString("apiPath", s.apiPath)
+        val prevProvider = s.providerId
+        val nextProvider = o.optString("provider", s.providerId)
+        val rawModel = o.optString("model", s.model).trim()
+        val rawBaseUrl = o.optString("baseUrl", s.baseUrl).trim()
+        val rawApiPath = o.optString("apiPath", s.apiPath).trim()
+        s.providerId = nextProvider
+        val pCfg = io.github.xhr666.wristchat.data.Providers.byId(nextProvider)
+        s.baseUrl = if (rawBaseUrl.isBlank() && !pCfg.isCustom) pCfg.defaultBaseUrl else rawBaseUrl
+        s.apiPath = if (rawApiPath.isBlank() && !pCfg.isCustom) pCfg.defaultPath else rawApiPath
+        s.model = if (nextProvider != prevProvider && !pCfg.isCustom) {
+            io.github.xhr666.wristchat.data.Providers.pickModelForProvider(rawModel, pCfg)
+        } else rawModel.ifBlank { s.model }
+        if (nextProvider != prevProvider && !pCfg.isCustom) {
+            s.modelQuick = io.github.xhr666.wristchat.data.Providers.pickModelForProvider(s.modelQuick, pCfg)
+            s.modelTitle = io.github.xhr666.wristchat.data.Providers.pickModelForProvider(s.modelTitle, pCfg)
+            s.modelTranslate = io.github.xhr666.wristchat.data.Providers.pickModelForProvider(s.modelTranslate, pCfg)
+            s.modelOcr = io.github.xhr666.wristchat.data.Providers.pickModelForProvider(s.modelOcr, pCfg)
+            s.modelCompress = io.github.xhr666.wristchat.data.Providers.pickModelForProvider(s.modelCompress, pCfg)
+        }
         val syncedPrompt = o.optString("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
         s.systemPrompt = syncedPrompt
         s.customPrompt = ""

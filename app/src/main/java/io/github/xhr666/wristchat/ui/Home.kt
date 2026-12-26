@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import io.github.xhr666.wristchat.WristChatApp
 import io.github.xhr666.wristchat.data.SettingsStore
@@ -105,10 +106,20 @@ fun HomePager(settings: SettingsStore) {
                 }
             }
         }
-        // 先让当前页画出来，再预创建左右邻页。不在手指滑动的过程中才开始创建。
+        // 先让首帧稳定绘制并在非滑动空闲时再预创建左右邻页，避开冷启动刚打开时的首次左右滑卡顿
         LaunchedEffect(Unit) {
             withFrameNanos { }
+            withFrameNanos { }
+            kotlinx.coroutines.delay(250)
+            snapshotFlow { !pagerState.isScrollInProgress }.first { it }
             neighborsReady = true
+        }
+        // 后台轻预热 Markwon 与公式字体，避免首次渲染富文本时阻塞主线程
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(600)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                io.github.xhr666.wristchat.ui.chat.RichText.warmUp(app)
+            }
         }
         // 单一共享分钟对齐时钟：仅在前台 STARTED 期间运行，整分刷新，后台零唤醒
         val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current

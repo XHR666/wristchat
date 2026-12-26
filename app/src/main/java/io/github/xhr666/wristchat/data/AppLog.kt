@@ -32,11 +32,11 @@ object AppLog {
             } catch (_: Exception) {}
         }
     }
-    fun read(): String {
+    fun read(maxChars: Int = 20_000): String {
         val c = ctx ?: return "(未初始化)"
         synchronized(lock) {
             val f = File(c.filesDir, "app.log")
-            return if (f.exists()) f.readText().takeLast(20_000).ifBlank { "(空)" } else "(无日志)"
+            return if (f.exists()) f.readText().takeLast(maxChars.coerceAtLeast(1000)).ifBlank { "(空)" } else "(无日志)"
         }
     }
 }

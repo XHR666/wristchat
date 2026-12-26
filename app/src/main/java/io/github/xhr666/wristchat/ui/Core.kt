@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
@@ -42,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.wear.compose.foundation.CurvedLayout
 import androidx.wear.compose.material.curvedText
@@ -128,12 +131,15 @@ fun RotaryScroll(scroll: androidx.compose.foundation.ScrollState, enabled: Boole
     val generation = RotaryBus.generation
     LaunchedEffect(enabled, sign, generation, scroll) {
         if (!enabled) return@LaunchedEffect
-        val pending = RotaryBus.drain()
-        if (pending != 0) runCatching { scroll.scroll { scrollBy((pending * sign).toFloat()) } }
-        RotaryBus.signals.collect {
-            val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
-            if (px != 0) runCatching { scroll.scroll { scrollBy(px.toFloat()) } }
+        suspend fun flushPending() {
+            while (true) {
+                val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
+                if (px == 0) break
+                runCatching { scroll.scroll { scrollBy(px.toFloat()) } }
+            }
         }
+        flushPending()
+        RotaryBus.signals.collect { flushPending() }
     }
 }
 
@@ -142,20 +148,46 @@ fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
     val generation = RotaryBus.generation
     LaunchedEffect(enabled, sign, generation, listState) {
         if (!enabled) return@LaunchedEffect
-        val pending = RotaryBus.drain()
-        if (pending != 0) {
-            runCatching { listState.dispatchRawDelta((pending * sign).toFloat()) }
-        }
-        RotaryBus.signals.collect {
-            val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
-            if (px == 0) return@collect
-            // 一次失败不能结束收集,否则这次进前台之后表冠会一直没反应。
-            val moved = runCatching { listState.dispatchRawDelta(px.toFloat()) }
-            if (moved.isFailure) {
-                runCatching { listState.scroll { scrollBy(px.toFloat()) } }
+        suspend fun flushPending() {
+            while (true) {
+                val px = RotaryBus.drain().coerceIn(-1200, 1200) * sign
+                if (px == 0) break
+                // 优先走串行 scroll { scrollBy } 保证尾步可靠滑到底且不被惯性吞步；失败回退 dispatchRawDelta。
+                val moved = runCatching { listState.scroll { scrollBy(px.toFloat()) } }
+                if (moved.isFailure) {
+                    runCatching { listState.dispatchRawDelta(px.toFloat()) }
+                }
             }
         }
+        flushPending()
+        RotaryBus.signals.collect { flushPending() }
     }
+}
+
+/** 列表卡片缩放/透明度更新阈值：仅纵坐标变化超过步进阈值时才回写状态，避免横向翻页每帧无效重组。 */
+object CenterFocusMath {
+    const val SCALE_EPS = 0.002f
+    const val ALPHA_EPS = 0.004f
+
+    fun compute(
+        centerY: Float,
+        screenHeightPx: Float,
+        maxShrink: Float = 0.14f,
+        maxDim: Float = 0.45f,
+    ): Pair<Float, Float> {
+        val half = (screenHeightPx / 2f).coerceAtLeast(1f)
+        val d = (abs(centerY - half) / half).coerceIn(0f, 1f)
+        return (1f - maxShrink * d) to (1f - maxDim * d)
+    }
+
+    fun shouldUpdate(prevScale: Float, prevAlpha: Float, nextScale: Float, nextAlpha: Float): Boolean =
+        abs(nextScale - prevScale) > SCALE_EPS || abs(nextAlpha - prevAlpha) > ALPHA_EPS
+}
+
+/** 右滑返回方向判定：仅明确向右拖且水平分量显著大于垂直分量时才接管手势，防止左滑或斜向竖滑被吞。 */
+object SwipeBackMath {
+    fun shouldStart(dx: Float, dy: Float, touchSlop: Float): Boolean =
+        dx > touchSlop && dx > abs(dy) * 1.35f
 }
 
 @Composable
@@ -168,11 +200,11 @@ fun Modifier.centerFocus(maxShrink: Float = 0.14f, maxDim: Float = 0.45f): Modif
     return this
         .onGloballyPositioned { c ->
             val cy = c.positionInRoot().y + c.size.height / 2f
-            val half = (screenHpx / 2f).coerceAtLeast(1f)
-            val d = (kotlin.math.abs(cy - half) / half).coerceIn(0f, 1f)
-            // 每帧都跟上位置。差超过 0.03 才改的话,卡片会一截一截地跳,不再是连续放大缩小。
-            scale.floatValue = 1f - maxShrink * d
-            alpha.floatValue = 1f - maxDim * d
+            val (ns, na) = CenterFocusMath.compute(cy, screenHpx, maxShrink, maxDim)
+            if (CenterFocusMath.shouldUpdate(scale.floatValue, alpha.floatValue, ns, na)) {
+                scale.floatValue = ns
+                alpha.floatValue = na
+            }
         }
         .graphicsLayer {
             scaleX = scale.floatValue
@@ -216,8 +248,8 @@ fun ScreenScaffold(
         val itemHalf = 36.dp
         val listTop = topPad + headerH
         val listCenterPad = ((h / 2) - listTop - itemHalf).coerceAtLeast(0.dp)
-        // 末项要能滚到屏幕中线附近,否则贴底的那一项永远放大不了
-        val listBottomPad = (h / 2 - itemHalf).coerceAtLeast(72.dp)
+        // 末项（含多行卡片）要能完整滚入圆屏中段宽处，避免底部被圆弧挡住或差一点滑不到底
+        val listBottomPad = (h * 0.48f).coerceAtLeast(96.dp)
         CompositionLocalProvider(
             LocalRoundBottom provides bottomSafe,
             LocalListCenterPad provides listCenterPad,
@@ -339,19 +371,23 @@ private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
         afterPad = info.afterContentPadding,
         knownSizes = knownSizes,
         fromEnd = fromEnd,
+        canScrollBackward = state.canScrollBackward,
+        canScrollForward = state.canScrollForward,
     ) ?: return
-    val stableArc = RimScroll.holdArc(lastArc, rawArc, slop = 0.8f)
+    val atEndpoint = !state.canScrollForward || !state.canScrollBackward
+    val stableArc = if (atEndpoint) rawArc else RimScroll.holdArc(lastArc, rawArc, slop = 0.8f)
     lastArc = stableArc
     RimArc(stableArc.first, stableArc.second)
 }
 
-/** 贴圆边的 44° 短弧。列表和弹窗用同一条,不再在弹窗里另画一条竖线。 */
+/** 贴圆边的 44° 短弧。列表和弹窗用同一条，随亮/暗主题配色并让滑块略宽于底轨消除边缘缝隙与锯齿。 */
 @Composable
 fun RimArc(start: Float, sweep: Float) {
+    val c = LocalWrist.current
+    val colors = RimScroll.palette(c.bg.luminance() > 0.5f)
     val density = LocalDensity.current
-    // 截图里的弧大约 8px 粗(466 屏、density 2 时是 4dp)。2dp 看起来只剩一条线。
-    // 线心再往里收半个线宽,下半段才不会被圆边裁掉、滚动时一闪一闪。
     val strokePx = with(density) { 4.dp.toPx() }
+    val trackStrokePx = (strokePx - with(density) { 0.6.dp.toPx() }).coerceAtLeast(2f)
     val edgePx = with(density) { 10.dp.toPx() }
     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
         val r = size.minDimension / 2f - edgePx
@@ -360,36 +396,39 @@ fun RimArc(start: Float, sweep: Float) {
         val top = size.height / 2f - r
         val arcSize = androidx.compose.ui.geometry.Size(r * 2, r * 2)
         val origin = androidx.compose.ui.geometry.Offset(left, top)
-        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+        val trackStroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = trackStrokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        val thumbStroke = androidx.compose.ui.graphics.drawscope.Stroke(
             width = strokePx, cap = androidx.compose.ui.graphics.StrokeCap.Round)
         drawArc(
-            color = Color(RimScroll.TRACK_COLOR),
+            color = Color(colors.track),
             startAngle = RimScroll.TRACK_START,
             sweepAngle = RimScroll.TRACK_SWEEP,
             useCenter = false,
             topLeft = origin,
             size = arcSize,
-            style = stroke,
+            style = trackStroke,
         )
         drawArc(
-            color = Color(RimScroll.THUMB_COLOR),
+            color = Color(colors.thumb),
             startAngle = start,
             sweepAngle = sweep,
             useCenter = false,
             topLeft = origin,
             size = arcSize,
-            style = stroke,
+            style = thumbStroke,
         )
     }
 }
 
 /**
- * 跟手可打断的右滑返回容器:手指拖动时内容实时跟手位移,
- * 松手超过阈值就完成返回,否则回弹;过程中随时可反向拖回(interruptible)。
+ * 跟手可打断的右滑返回容器:仅明确右滑时才接管手势并实时跟手位移，
+ * 避免左滑或斜向竖滑被误抢导致列表卡住滑不到底。
  */
 @Composable
 fun SwipeBackContainer(onBack: () -> Unit, content: @Composable () -> Unit) {
     val scope = rememberCoroutineScope()
+    val currentBack by rememberUpdatedState(onBack)
     val offset = remember { mutableFloatStateOf(0f) }
     var widthPx by remember { mutableFloatStateOf(1f) }
     Box(
@@ -397,40 +436,73 @@ fun SwipeBackContainer(onBack: () -> Unit, content: @Composable () -> Unit) {
             .fillMaxSize()
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { _, drag ->
-                        offset.floatValue = (offset.floatValue + drag).coerceIn(0f, widthPx)
-                    },
-                    onDragEnd = {
-                        val w = widthPx
-                        val start = offset.floatValue
-                        scope.launch {
-                            val anim = androidx.compose.animation.core.Animatable(start)
-                            if (start > w * 0.26f) {
-                                anim.animateTo(w, androidx.compose.animation.core.tween(150)) {
-                                    offset.floatValue = value
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var locked = false
+                    var released = false
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    var lastX = startX
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                released = true
+                                if (locked) {
+                                    val w = widthPx
+                                    val start = offset.floatValue
+                                    scope.launch {
+                                        val anim = androidx.compose.animation.core.Animatable(start)
+                                        if (start > w * 0.26f) {
+                                            anim.animateTo(w, androidx.compose.animation.core.tween(150)) {
+                                                offset.floatValue = value
+                                            }
+                                            offset.floatValue = 0f
+                                            currentBack()
+                                        } else {
+                                            anim.animateTo(0f, androidx.compose.animation.core.spring(
+                                                stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
+                                                offset.floatValue = value
+                                            }
+                                        }
+                                    }
                                 }
-                                offset.floatValue = 0f
-                                onBack()
+                                break
+                            }
+                            if (!locked) {
+                                if (change.isConsumed) break
+                                val dx = change.position.x - startX
+                                val dy = change.position.y - startY
+                                if (SwipeBackMath.shouldStart(dx, dy, slop)) {
+                                    locked = true
+                                    lastX = change.position.x
+                                    offset.floatValue = dx.coerceIn(0f, widthPx)
+                                    change.consume()
+                                } else if (abs(dy) > slop || dx < -slop) {
+                                    break
+                                }
                             } else {
-                                anim.animateTo(0f, androidx.compose.animation.core.spring(
-                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
+                                val delta = change.position.x - lastX
+                                lastX = change.position.x
+                                offset.floatValue = (offset.floatValue + delta).coerceIn(0f, widthPx)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        if (locked && !released && offset.floatValue > 0f) {
+                            val start = offset.floatValue
+                            scope.launch {
+                                androidx.compose.animation.core.Animatable(start).animateTo(0f,
+                                    androidx.compose.animation.core.spring(
+                                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
                                     offset.floatValue = value
                                 }
                             }
                         }
-                    },
-                    onDragCancel = {
-                        val start = offset.floatValue
-                        scope.launch {
-                            androidx.compose.animation.core.Animatable(start).animateTo(0f,
-                                androidx.compose.animation.core.spring(
-                                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) {
-                                offset.floatValue = value
-                            }
-                        }
-                    },
-                )
+                    }
+                }
             },
     ) {
         Box(Modifier.fillMaxSize().graphicsLayer {
@@ -657,7 +729,7 @@ fun WConfirm(title: String, message: String, okText: String = "确定", cancelTe
         onConfirm = onOk, dismissText = cancelText) {
         Text(if (remain > 0) "$message\n(确定在 ${remain}s 后可用)" else message,
             color = c.text, fontSize = 13.sp, lineHeight = 18.sp,
-            modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()))
+            modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp, bottom = 20.dp))
     }
 }
 

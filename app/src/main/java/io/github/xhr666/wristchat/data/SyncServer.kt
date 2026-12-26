@@ -111,6 +111,46 @@ object SyncNetwork {
     }
 }
 
+/** 手机同步服务商元数据：与手表端一致使用 ProviderLabel 标注是否已有 API Key，绝不下发明文密钥。 */
+object SyncProviderMeta {
+    val orderedIds = listOf(
+        Providers.DEEPSEEK,
+        Providers.QWEN,
+        Providers.GLM,
+        Providers.KIMI,
+        Providers.VOLCANO,
+        Providers.CUSTOM,
+    )
+
+    data class Entry(
+        val id: String,
+        val name: String,
+        val label: String,
+        val defaultBaseUrl: String,
+        val defaultPath: String,
+        val defaultModel: String,
+        val models: List<String>,
+        val hasKey: Boolean,
+        val isCustom: Boolean,
+    )
+
+    fun entries(hasKeyOf: (String) -> Boolean): List<Entry> = orderedIds.map { id ->
+        val p = Providers.byId(id)
+        val hasKey = hasKeyOf(id)
+        Entry(
+            id = p.id,
+            name = p.name,
+            label = ProviderLabel.of(p.name, hasKey),
+            defaultBaseUrl = p.defaultBaseUrl,
+            defaultPath = p.defaultPath,
+            defaultModel = p.models.firstOrNull().orEmpty(),
+            models = p.models,
+            hasKey = hasKey,
+            isCustom = p.isCustom,
+        )
+    }
+}
+
 /**
  * 手机同步:手表端临时 HTTP 服务(仅局域网,带 PIN)。
  * GET / -> 配置页;GET /api/config?pin= -> 当前设置;POST /api/save?pin= -> 保存。
@@ -191,6 +231,13 @@ class SyncServer(
         }
     }
 
+    private data class HttpResponse(
+        val status: String,
+        val contentType: String,
+        val body: String,
+        val extraHeaders: String = "",
+    )
+
     private fun handle(socket: Socket) {
         try {
             socket.tcpNoDelay = true
@@ -212,19 +259,21 @@ class SyncServer(
             AppLog.i("sync", "req $method $cleanPath")
             onHit?.invoke(cleanPath)
 
-            val response = when {
-                path.startsWith("/api/config") -> handleConfig(path)
-                path.startsWith("/api/save") -> handleSave(path, body)
+            val resp = when {
+                path.startsWith("/api/config") -> HttpResponse("200 OK", "application/json; charset=utf-8", handleConfig(path))
+                path.startsWith("/api/save") -> HttpResponse("200 OK", "application/json; charset=utf-8", handleSave(path, body))
                 path.startsWith("/logs") -> handleLogs(path)
-                else -> PAGE_HTML
+                else -> HttpResponse("200 OK", "text/html; charset=utf-8", PAGE_HTML)
             }
-            val contentType = when {
-                path.startsWith("/api/") -> "application/json; charset=utf-8"
-                path.startsWith("/logs/") -> "text/plain; charset=utf-8"
-                else -> "text/html; charset=utf-8"
+            val bytes = resp.body.toByteArray(Charsets.UTF_8)
+            val header = buildString {
+                append("HTTP/1.1 ").append(resp.status).append("\r\n")
+                append("Content-Type: ").append(resp.contentType).append("\r\n")
+                if (resp.extraHeaders.isNotEmpty()) append(resp.extraHeaders)
+                append("Content-Length: ").append(bytes.size).append("\r\n")
+                append("Connection: close\r\nCache-Control: no-store\r\n\r\n")
             }
-            val bytes = response.toByteArray(Charsets.UTF_8)
-            out.write("HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".toByteArray())
+            out.write(header.toByteArray(Charsets.ISO_8859_1))
             if (!method.equals("HEAD", ignoreCase = true)) {
                 out.write(bytes)
             }
@@ -260,32 +309,61 @@ class SyncServer(
         return """{"ok":true,"config":${readConfig()}}"""
     }
 
-    /** 日志页:/logs?pin= 汇总页;/logs/crash|anr|app?pin=&lines= 纯文本尾巴 */
-    private fun handleLogs(path: String): String {
-        if (!checkPin(path)) return "PIN 错误:网址后加 ?pin=四位密钥"
+    /** 日志页:/logs?pin= 汇总页;/logs/crash|anr|app?pin=&lines= 纯文本;带 download=1 返回附件下载头。 */
+    private fun handleLogs(path: String): HttpResponse {
+        if (!checkPin(path)) {
+            return HttpResponse("403 Forbidden", "text/plain; charset=utf-8", "PIN 错误:网址后加 ?pin=四位密钥")
+        }
         val name = path.removePrefix("/logs").trim('/').substringBefore('?')
         if (name.isNotEmpty() && name != "all" && name != "crash" && name != "anr" && name != "app") {
-            return "未知日志"
+            return HttpResponse("404 Not Found", "text/plain; charset=utf-8", "未知日志")
         }
-        val lines = (path.substringAfter("lines=", "300").substringBefore("&").toIntOrNull() ?: 300).coerceIn(10, 5000)
-        val pin = path.substringAfter("pin=", "").substringBefore("&")
+        val downloadFlag = path.substringAfter("download=", "").substringBefore("&")
+        val isDownload = downloadFlag == "1" || downloadFlag.equals("true", ignoreCase = true)
+        val defaultLines = if (isDownload) 5000 else 300
+        val lines = (path.substringAfter("lines=", defaultLines.toString()).substringBefore("&").toIntOrNull() ?: defaultLines)
+            .coerceIn(10, 10000)
+        val pinParam = path.substringAfter("pin=", "").substringBefore("&")
+
+        if (isDownload) {
+            val isBundle = name.isEmpty() || name == "all"
+            val fileName = if (isBundle) "wristchat-logs-all.txt" else "wristchat-$name.log"
+            val text = if (isBundle) {
+                buildString {
+                    append("=== WristChat Logs (all) ===\n\n")
+                    append("--- crash.log ---\n").append(tail(readLog("crash"), lines)).append("\n\n")
+                    append("--- anr.log ---\n").append(tail(readLog("anr"), lines)).append("\n\n")
+                    append("--- app.log ---\n").append(tail(readLog("app"), lines)).append('\n')
+                }
+            } else {
+                tail(readLog(name), lines)
+            }
+            return HttpResponse(
+                status = "200 OK",
+                contentType = "text/plain; charset=utf-8",
+                body = text,
+                extraHeaders = "Content-Disposition: attachment; filename=\"$fileName\"\r\n",
+            )
+        }
+
         if (name.isEmpty() || name == "all") {
             val sb = StringBuilder()
             sb.append("<html><head><meta charset=\"utf-8\">")
             sb.append("<meta name=viewport content=\"width=device-width,initial-scale=1\">")
             sb.append("<title>WristChat 日志</title><style>body{background:#0f1419;color:#e8eaed;font-family:system-ui,sans-serif;padding:14px}")
             sb.append("h2{font-size:16px;margin:18px 0 6px;color:#9aa4af}pre{background:#1b2228;padding:10px;border-radius:10px;overflow:auto;font-size:12px;line-height:1.5;max-height:60vh;white-space:pre-wrap;word-break:break-all}")
-            sb.append("a{color:#4d9fff;display:inline-block;margin-right:14px;font-size:14px}</style></head><body>")
+            sb.append("a{color:#4d9fff;display:inline-block;margin-right:14px;font-size:14px}.dl-top{background:#4d9fff;color:#fff;padding:8px 14px;border-radius:10px;text-decoration:none;font-weight:600;margin:8px 0 12px}</style></head><body>")
             sb.append("<h1 style=\"font-size:19px\">WristChat 日志(最后 $lines 行)</h1>")
-            sb.append("<p style=\"font-size:13px;color:#9aa4af\">点下面链接可切纯文本页,方便全选复制;也可直接长按复制。</p>")
+            sb.append("<p><a class=\"dl-top\" href=\"/logs/all?pin=$pinParam&download=1\" download=\"wristchat-logs-all.txt\">下载全部日志 (.txt)</a></p>")
+            sb.append("<p style=\"font-size:13px;color:#9aa4af\">点下面链接可查看纯文本或直接下载到手机。</p>")
             for ((key, label) in listOf("crash" to "崩溃日志 crash.log", "anr" to "卡死日志 anr.log", "app" to "运行日志 app.log")) {
-                sb.append("<h2>$label <a href=\"/logs/$key?pin=$pin&lines=$lines\">纯文本</a></h2>")
+                sb.append("<h2>$label <a href=\"/logs/$key?pin=$pinParam&lines=$lines\">纯文本</a><a href=\"/logs/$key?pin=$pinParam&download=1\" download=\"wristchat-$key.log\">下载</a></h2>")
                 sb.append("<pre>").append(escapeHtml(tail(readLog(key), lines))).append("</pre>")
             }
             sb.append("</body></html>")
-            return sb.toString()
+            return HttpResponse("200 OK", "text/html; charset=utf-8", sb.toString())
         }
-        return tail(readLog(name), lines)
+        return HttpResponse("200 OK", "text/plain; charset=utf-8", tail(readLog(name), lines))
     }
 
     private fun tail(text: String, lines: Int): String {
@@ -363,6 +441,7 @@ class SyncServer(
 <title>WristChat 手机同步</title>
 <style>
 :root{
+  color-scheme:dark;
   --bg:#0b1016;--surface:#131b24;--surface-2:#1a2430;--border:#273444;--border-hi:#3d5169;
   --text:#edf2f7;--muted:#8f9eb0;--accent:#4d9fff;--accent-bg:rgba(77,159,255,.14);
   --ok:#34d399;--ok-bg:rgba(52,211,153,.14);--err:#fb7185;--err-bg:rgba(251,113,133,.14);
@@ -530,15 +609,24 @@ details.fold[open] summary::before{content:"▾ "}
 .skill-desc{font-size:.78rem;color:var(--muted);margin-top:2px}
 .skill-ctrl{display:flex;align-items:center;gap:8px;flex-shrink:0}
 
-/* 日志链接卡片 */
-.log-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.log-link{
-  display:flex;flex-direction:column;justify-content:center;gap:4px;min-block-size:66px;
+/* 日志卡片（查看 + 下载） */
+.log-grid{display:grid;grid-template-columns:1fr;gap:10px}
+.log-card{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
   padding:12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);
-  color:var(--text);text-decoration:none;
 }
-.log-link strong{color:var(--accent);font-size:.94rem}
-.log-link span{color:var(--muted);font-size:.78rem}
+.log-info{min-width:0;flex:1;display:flex;flex-direction:column;gap:2px}
+.log-info strong{color:var(--text);font-size:.94rem}
+.log-info span{color:var(--muted);font-size:.78rem}
+.log-acts{display:flex;gap:8px;flex-shrink:0}
+.log-btn{
+  display:inline-flex;align-items:center;justify-content:center;min-block-size:var(--target);
+  padding:0 12px;border-radius:10px;font-size:.84rem;font-weight:600;text-decoration:none;
+  border:1px solid var(--border);background:var(--surface);color:var(--text);
+}
+.log-btn.dl{background:var(--accent-bg);border-color:rgba(77,159,255,.45);color:var(--accent)}
+.key-status{font-size:.8rem;margin-top:4px;color:var(--muted)}
+.key-status.has{color:var(--ok)}
 
 /* 按钮与提示条 */
 .primary-btn{
@@ -695,7 +783,8 @@ details.fold[open] summary::before{content:"▾ "}
         </div>
         <div class="field">
           <label for="model">模型名称</label>
-          <input type="text" id="model" name="model" placeholder="deepseek-flash" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <input type="text" id="model" name="model" list="modelList" placeholder="deepseek-flash" autocorrect="off" autocapitalize="none" spellcheck="false">
+          <datalist id="modelList"></datalist>
         </div>
       </fieldset>
 
@@ -723,9 +812,10 @@ details.fold[open] summary::before{content:"▾ "}
         <div class="field">
           <label for="apiKey">API Key（留空保持不变）</label>
           <div class="input-group">
-            <input type="password" id="apiKey" name="apiKey" placeholder="sk-..." autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <input type="password" id="apiKey" name="apiKey" aria-describedby="apiKeyHint" placeholder="sk-..." autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
             <button type="button" id="toggleKey" class="ghost-btn" aria-pressed="false">显示</button>
           </div>
+          <p id="apiKeyHint" class="key-status" role="status" aria-live="polite">未连接手表</p>
         </div>
       </fieldset>
 
@@ -738,16 +828,40 @@ details.fold[open] summary::before{content:"▾ "}
       </fieldset>
     </section>
 
-    <!-- 4. 运行日志排查 -->
+    <!-- 4. 运行日志排查与下载 -->
     <section id="panel-logs" class="panel" role="tabpanel" hidden>
       <div class="card">
         <div class="card-head"><span class="card-title">手表运行日志</span></div>
-        <p class="hint" style="margin-bottom:12px">在手机浏览器直接查看或复制手表日志，排查崩溃、卡死与网络请求。</p>
+        <p class="hint" style="margin-bottom:12px">可直接在线查看，或点击「下载」把日志文件保存到手机。</p>
         <div class="log-grid">
-          <a id="logAll" class="log-link" href="#"><strong>汇总日志页</strong><span>崩溃 + ANR + 运行</span></a>
-          <a id="logApp" class="log-link" href="#"><strong>运行日志</strong><span>app.log 纯文本</span></a>
-          <a id="logCrash" class="log-link" href="#"><strong>崩溃日志</strong><span>crash.log 纯文本</span></a>
-          <a id="logAnr" class="log-link" href="#"><strong>卡死日志</strong><span>anr.log 纯文本</span></a>
+          <div class="log-card">
+            <div class="log-info"><strong>全部汇总日志</strong><span>崩溃 + ANR + 运行 (.txt)</span></div>
+            <div class="log-acts">
+              <a id="logAll" class="log-btn" href="#">查看</a>
+              <a id="dlLogAll" class="log-btn dl" href="#" download="wristchat-logs-all.txt">下载</a>
+            </div>
+          </div>
+          <div class="log-card">
+            <div class="log-info"><strong>运行日志</strong><span>app.log</span></div>
+            <div class="log-acts">
+              <a id="logApp" class="log-btn" href="#">查看</a>
+              <a id="dlLogApp" class="log-btn dl" href="#" download="wristchat-app.log">下载</a>
+            </div>
+          </div>
+          <div class="log-card">
+            <div class="log-info"><strong>崩溃日志</strong><span>crash.log</span></div>
+            <div class="log-acts">
+              <a id="logCrash" class="log-btn" href="#">查看</a>
+              <a id="dlLogCrash" class="log-btn dl" href="#" download="wristchat-crash.log">下载</a>
+            </div>
+          </div>
+          <div class="log-card">
+            <div class="log-info"><strong>卡死日志</strong><span>anr.log</span></div>
+            <div class="log-acts">
+              <a id="logAnr" class="log-btn" href="#">查看</a>
+              <a id="dlLogAnr" class="log-btn dl" href="#" download="wristchat-anr.log">下载</a>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -769,6 +883,18 @@ details.fold[open] summary::before{content:"▾ "}
   var deletedSkills = {};
   var pendingSkillFiles = [];
   var pendingChatFile = null;
+  var providerMap = {};
+  var customDraft = { baseUrl: '', apiPath: '', model: '' };
+  var lastProviderId = '';
+
+  var FALLBACK_PROVIDERS = [
+    { id: 'deepseek', name: 'DeepSeek', label: 'DeepSeek', defaultBaseUrl: 'https://api.deepseek.com', defaultPath: '/chat/completions', defaultModel: 'deepseek-flash', models: ['deepseek-flash', 'deepseek-v4-pro'], hasKey: false, isCustom: false },
+    { id: 'qwen', name: '通义千问', label: '通义千问', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultPath: '/chat/completions', defaultModel: 'qwen-max', models: ['qwen-max', 'qwen-plus', 'qwen-turbo'], hasKey: false, isCustom: false },
+    { id: 'glm', name: '智谱 GLM', label: '智谱 GLM', defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultPath: '/chat/completions', defaultModel: 'glm-4-plus', models: ['glm-4-plus', 'glm-4-air', 'glm-4-flash'], hasKey: false, isCustom: false },
+    { id: 'kimi', name: 'Kimi', label: 'Kimi', defaultBaseUrl: 'https://api.moonshot.cn/v1', defaultPath: '/chat/completions', defaultModel: 'moonshot-v1-8k', models: ['moonshot-v1-8k', 'kimi-k2-turbo-preview', 'moonshot-v1-32k'], hasKey: false, isCustom: false },
+    { id: 'volcano', name: '火山方舟', label: '火山方舟', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultPath: '/chat/completions', defaultModel: 'doubao-1-5-pro-32k-250115', models: ['doubao-1-5-pro-32k-250115'], hasKey: false, isCustom: false },
+    { id: 'custom', name: '自定义', label: '自定义', defaultBaseUrl: 'https://example.com/v1', defaultPath: '/chat/completions', defaultModel: '', models: [], hasKey: false, isCustom: true }
+  ];
 
   var $ = function(id){ return document.getElementById(id); };
   function showToast(el, text, cls){
@@ -1030,6 +1156,71 @@ details.fold[open] summary::before{content:"▾ "}
 
   function setVal(id, v){ var el = $(id); if (el) el.value = (v === undefined || v === null) ? '' : v; }
 
+  function renderProviderOptions(list, selectedId){
+    var sel = $('provider');
+    var items = (Array.isArray(list) && list.length) ? list : FALLBACK_PROVIDERS;
+    providerMap = {};
+    sel.innerHTML = '';
+    items.forEach(function(p){
+      providerMap[p.id] = p;
+      var opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label || (p.hasKey ? (p.name + '（有 API Key）') : p.name);
+      sel.appendChild(opt);
+    });
+    if (selectedId && providerMap[selectedId]) sel.value = selectedId;
+  }
+
+  function updateProviderUi(id, applyDefaults){
+    var p = providerMap[id];
+    if (!p) return;
+    if (applyDefaults) {
+      if (lastProviderId === 'custom' && id !== 'custom') {
+        customDraft.baseUrl = $('baseUrl').value;
+        customDraft.apiPath = $('apiPath').value;
+        customDraft.model = $('model').value;
+      }
+      if (!p.isCustom) {
+        setVal('baseUrl', p.defaultBaseUrl || '');
+        setVal('apiPath', p.defaultPath || '/chat/completions');
+        var curM = $('model').value.trim();
+        var models = Array.isArray(p.models) ? p.models : [];
+        if (models.length && (!curM || models.indexOf(curM) === -1)) {
+          setVal('model', p.defaultModel || models[0]);
+        }
+      } else if (customDraft.baseUrl || customDraft.apiPath || customDraft.model) {
+        if (customDraft.baseUrl) setVal('baseUrl', customDraft.baseUrl);
+        if (customDraft.apiPath) setVal('apiPath', customDraft.apiPath);
+        if (customDraft.model) setVal('model', customDraft.model);
+      }
+    }
+    lastProviderId = id;
+    var dl = $('modelList');
+    if (dl) {
+      dl.innerHTML = '';
+      (Array.isArray(p.models) ? p.models : []).forEach(function(m){
+        var o = document.createElement('option');
+        o.value = m;
+        dl.appendChild(o);
+      });
+    }
+    var hint = $('apiKeyHint');
+    var keyInp = $('apiKey');
+    if (hint) {
+      hint.textContent = p.hasKey
+        ? ('当前服务商（' + p.name + '）已有 API Key，留空保持不变')
+        : ('当前服务商（' + p.name + '）尚未设置 API Key');
+      hint.className = 'key-status' + (p.hasKey ? ' has' : '');
+    }
+    if (keyInp) {
+      keyInp.placeholder = p.hasKey ? '已配置，留空保持不变' : 'sk-...';
+    }
+  }
+
+  $('provider').addEventListener('change', function(){
+    updateProviderUi(this.value, true);
+  });
+
   function loadConfig(silent){
     if (CUR.length !== 4) { showToast($('authMsg'), '请输入 4 位密钥', 'err'); return; }
     if (!silent) showToast($('authMsg'), '正在连接手表…', 'ok');
@@ -1044,20 +1235,29 @@ details.fold[open] summary::before{content:"▾ "}
         $('thinking').checked = !!c.thinking;
         var eff = c.effort || 'low';
         document.querySelectorAll('input[name="effort"]').forEach(function(r){ r.checked = (r.value === eff); });
+        renderProviderOptions(c.providers, c.provider);
         setVal('model', c.model);
-        setVal('provider', c.provider);
         setVal('baseUrl', c.baseUrl);
         setVal('apiPath', c.apiPath);
+        if (c.provider === 'custom') {
+          customDraft = { baseUrl: c.baseUrl || '', apiPath: c.apiPath || '', model: c.model || '' };
+        }
+        updateProviderUi($('provider').value, false);
         setVal('customPrompt', c.customPrompt);
         quickItems = Array.isArray(c.quickInputs) ? c.quickInputs.slice() : [];
         installedSkills = Array.isArray(c.skills) ? c.skills.slice() : [];
         deletedSkills = {};
         renderQuickList(false);
         renderInstalledSkills();
-        $('logAll').href = '/logs?pin=' + encodeURIComponent(CUR);
-        $('logApp').href = '/logs/app?pin=' + encodeURIComponent(CUR);
-        $('logCrash').href = '/logs/crash?pin=' + encodeURIComponent(CUR);
-        $('logAnr').href = '/logs/anr?pin=' + encodeURIComponent(CUR);
+        var qPin = encodeURIComponent(CUR);
+        $('logAll').href = '/logs?pin=' + qPin;
+        $('dlLogAll').href = '/logs/all?pin=' + qPin + '&download=1';
+        $('logApp').href = '/logs/app?pin=' + qPin;
+        $('dlLogApp').href = '/logs/app?pin=' + qPin + '&download=1';
+        $('logCrash').href = '/logs/crash?pin=' + qPin;
+        $('dlLogCrash').href = '/logs/crash?pin=' + qPin + '&download=1';
+        $('logAnr').href = '/logs/anr?pin=' + qPin;
+        $('dlLogAnr').href = '/logs/anr?pin=' + qPin + '&download=1';
         $('authSection').hidden = true;
         $('syncForm').hidden = false;
         $('reloadBtn').hidden = false;

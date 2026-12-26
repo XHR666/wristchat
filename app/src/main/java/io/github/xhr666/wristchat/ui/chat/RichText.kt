@@ -31,6 +31,31 @@ object RichText {
     private val layouts = LruCache<String, Pair<List<RichDoc.RenderBlock>, String>>(96)
     private val paragraphs = LruCache<String, CharSequence>(128)
     @Volatile private var inited = false
+    @Volatile private var sharedMarkwon: Markwon? = null
+
+    /** 进程级复用 Markwon 实例，避免每次进入聊天页在主线程重建插件链。 */
+    fun markwon(ctx: Context): Markwon {
+        sharedMarkwon?.let { return it }
+        return synchronized(this) {
+            sharedMarkwon ?: Markwon.create(ctx.applicationContext).also { sharedMarkwon = it }
+        }
+    }
+
+    /** 后台预热 Markwon 与 JLatexMath 字体索引，降低冷启动后首条富文本渲染延迟。 */
+    fun warmUp(ctx: Context) {
+        val app = ctx.applicationContext
+        runCatching { markwon(app) }
+        if (!inited) {
+            synchronized(this) {
+                if (!inited) {
+                    runCatching {
+                        JLatexMathAndroid.init(app)
+                        inited = true
+                    }
+                }
+            }
+        }
+    }
 
     fun layoutKey(text: String, color: Int, textSizePx: Float, inlineMaxPx: Int): String =
         "${text.hashCode()}#${text.length}#${color}#${textSizePx.toInt()}#${inlineMaxPx}"

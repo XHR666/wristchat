@@ -54,7 +54,10 @@ fun SettingsMenuScreen(settings: SettingsStore) {
     var openCat by rememberSaveable { mutableStateOf<String?>(null) }
     var sponsorOpen by rememberSaveable { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    LaunchedEffect(Unit) { vm.refreshSizes() }
+    val currentPage = LocalCurrentPage.current
+    LaunchedEffect(currentPage) {
+        if (currentPage == 3) vm.refreshSizes()
+    }
 
     Box(Modifier.fillMaxSize()) {
         // 菜单常驻组合:分类页右滑返回时下面露出的就是它(不再黑屏)
@@ -437,7 +440,7 @@ private fun LazyListScope.promptRows(s: SettingsStore, d: DialogController) {
 }
 private fun LazyListScope.serviceRows(s: SettingsStore, d: DialogController) {
     s.rev
-    item { WCard("服务商", Providers.byId(s.providerId).name) {
+    item { WCard("服务商", ProviderLabel.of(Providers.byId(s.providerId).name, s.providerKey(s.providerId).isNotBlank())) {
         val ids = listOf("deepseek", "qwen", "glm", "kimi", "volcano", "custom")
         d.choice("服务商", ids.map { id ->
             ProviderLabel.of(Providers.byId(id).name, s.providerKey(id).isNotBlank())
@@ -867,11 +870,13 @@ private fun LazyListScope.updateRows(s: SettingsStore, d: DialogController) {
                 }
             }
         }
-        // 已下载但没装上的包:补救入口(与上面的安装/授权流程共用)
-        val cachedApk = remember(cachedKey) {
-            java.io.File(ctx.cacheDir, "updates").listFiles()
-                ?.filter { it.isFile && it.name.endsWith(".apk", true) && it.length() > 0L }
-                ?.maxByOrNull { it.lastModified() }
+        // 已下载但没装上的包:补救入口(扫盘移出主线程避免进关于页卡顿)
+        val cachedApk by produceState<java.io.File?>(initialValue = null, key1 = cachedKey) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                java.io.File(ctx.cacheDir, "updates").listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".apk", true) && it.length() > 0L }
+                    ?.maxByOrNull { it.lastModified() }
+            }
         }
         WCard("安装已下载的包",
             cachedApk?.let { "${it.name} · ${it.length() / 1024 / 1024}MB" } ?: "暂无(先点上面的检查更新)") {
@@ -979,7 +984,7 @@ private fun MemoryDialog(vm: SettingsViewModel, onClose: () -> Unit) {
     }) {
         val scroll = LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()
         when {
-            deleting && focus != null -> Column(Modifier.verticalScroll(scroll)) {
+            deleting && focus != null -> Column(Modifier.verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp)) {
                 Text(focus!!.content, color = c.text, fontSize = 13.sp)
                 Text("删除记忆", color = c.accent, fontSize = 15.sp,
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -990,9 +995,9 @@ private fun MemoryDialog(vm: SettingsViewModel, onClose: () -> Unit) {
                     }.padding(vertical = 10.dp))
             }
             focus != null -> Text(focus!!.content, color = c.text, fontSize = 13.sp,
-                modifier = Modifier.verticalScroll(scroll))
+                modifier = Modifier.verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp))
             mems.isEmpty() -> Text("暂无记忆", color = c.hint, fontSize = 13.sp, textAlign = TextAlign.Center)
-            else -> Column(Modifier.verticalScroll(scroll)) {
+            else -> Column(Modifier.verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp)) {
                 mems.forEachIndexed { i, m ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
                     Text(m.content, color = c.text, fontSize = 13.sp, maxLines = 3,
@@ -1011,7 +1016,11 @@ private fun SponsorPage(onBack: () -> Unit) {
     val url = "https://afdian.com/a/xferoni66"
     val ctx = LocalContext.current
     val c = LocalWrist.current
-    val qr = remember { QrImages.bitmap(url, 240) }
+    val qr by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = url) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            QrImages.bitmap(url, 240)
+        }
+    }
     val dialogs = remember { DialogController() }
     val scroll = androidx.compose.foundation.rememberScrollState()
     RotaryScroll(scroll, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, false))
@@ -1025,11 +1034,15 @@ private fun SponsorPage(onBack: () -> Unit) {
                 Text("如果这个应用对你有帮助，可以在爱发电支持后续更新。谢谢。",
                     color = c.text, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
-                androidx.compose.foundation.Image(
-                    bitmap = qr.asImageBitmap(),
-                    contentDescription = "爱发电二维码",
-                    modifier = Modifier.size(116.dp),
-                )
+                qr?.let { bmp ->
+                    androidx.compose.foundation.Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "爱发电二维码",
+                        modifier = Modifier.size(116.dp),
+                    )
+                } ?: Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+                    Text("生成中…", color = c.hint, fontSize = 11.sp)
+                }
                 Text("爱发电", color = c.hint, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                 Text(url, color = c.accent, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).clickable {
                     dialogs.confirm("即将离开", "将打开浏览器", ok = "继续") {

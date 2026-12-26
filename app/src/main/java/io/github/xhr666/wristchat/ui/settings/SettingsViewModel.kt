@@ -43,9 +43,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val _memories = MutableLiveData<List<io.github.xhr666.wristchat.data.MemoryItem>>(emptyList())
     val memories: LiveData<List<io.github.xhr666.wristchat.data.MemoryItem>> = _memories
 
-    init {
-        refreshSkillPrompt()
-    }
+    // 不在 init 中主动全盘扫盘：ChatViewModel 已在启动后延时刷新技能提示，
+    // SettingsMenuScreen / CategoryScreen 会在用户实际切入设置页时按需触发 refreshSizes()。
 
     fun refreshSkillPrompt() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

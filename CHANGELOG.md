@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 2026-12-26 · v0.8.35(授权发布)
+- 版本:versionCode 75 / versionName 0.8.35
+- 冷启动与首次左右滑动优化：`WristChatApp` 延迟 5 秒执行旧包清理且仅在版本变更时于后台写入 `versionName` 避免主线程同步落盘；新增 `CenterFocusMath` 阈值过滤消除水平翻页每帧无效重绘；`HomePager` 在首帧稳定且空闲后再预创建邻页并在后台轻预热进程级单例 `Markwon` 与 `JLatexMath`；移除 `BalanceViewModel`/`SettingsViewModel` 构造期主动扫盘与请求（改为切入页按需刷新），将「关于」页已下载安装包扫描与赞助页二维码生成移出主线程
+- 代码块复制按钮：多行围栏代码块自动拆分为独立可复制代码块，新增 `CodeBlockHeader` 规范标题（如 `HTML`、`PYTHON`、`代码`、`字符图`），在标题栏右侧新增一键「复制 / 已复制」按钮并与下方横向滚动解耦
+- 手机同步日志下载与服务商联动：`SyncServer` 为 `/logs`、`/logs/all`、`/logs/app`、`/logs/crash`、`/logs/anr` 新增 `?download=1` 附件下载通道（携带 `Content-Disposition: attachment`，PIN 校验失败严格返回 `HTTP 403`），同步页「运行日志」与汇总页新增下载按钮并放宽同步日志读取上限至 100 KB；新增 `SyncProviderMeta` 使同步页下拉项与手表端一致显示 `（有 API Key）` 标注（绝不下发明文密钥），网页切换服务商实时联动 `API Base URL`、`API 路径`、模型列表提示与密钥状态提示，保存时同步校正全部 6 项任务默认模型
+- 亮色主题滚动条修复与全界面滚底优化：新增 `RimScroll.palette(isLight)` 亮/暗分离配色并使滑块略宽于半透明底轨消除亮色主题下的边缘黑缝与锯齿感；`RimScroll.fromKnownSizes` 接入 `canScrollBackward`/`canScrollForward` 端点精确夹紧并在端点跳过 `holdArc` 死区；提升 `listBottomPad` 至 48% 屏高（≥96dp）、拆分余额页多卡合项与会话列表稳定 key、提高聊天页顶部安全留白、优化 `RotaryList`/`RotaryScroll`/`CompactDialog` 表冠串行累加消费与弹窗底部留白；新增 `SwipeBackMath` 方向门控防止左滑或斜向竖滑被右滑返回容器误抢
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 110 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.34 为 105 / 0 / 0；隔离副本 5 组变异自证 M28–M32 期望红集 == 实际红集）
+- 未验:真机（手表端冷启动与滑页手感、代码块复制交互、亮色主题滚动条观感、滚底手感及手机端日志下载/服务商联动）
+
 ## 2026-12-26 · v0.8.34(授权发布)
 - 版本:versionCode 74 / versionName 0.8.34
 - TikZ 与 TikZ-cd 渲染重构：`TikzSketch` 改用顺序路径状态机修复绝对坐标后 `++(dx,dy)` 游标漂移，新增 `\begin{scope}` 嵌套平移/缩放、正交拐角 `|-`/`-|`、正交投影 `(A |- B)`/`(A -| B)`、`to[out,in]`/`bend`、多段链式 `.. controls ..` 贝塞尔与 `plot[smooth]` 样条曲线，改用平衡花括号提取 `\node` 与路径内嵌 `node[midway, above/below/left/right, rotate, draw, circle]`（保留 `$E_{a1}$` → `Eₐ₁`、`ZnSO_4(aq)` → `ZnSO₄(aq)`），并按文字实测宽高动态扩展四边留白防裁切；修复 `LatexBodies.normalize` 误折 `\\[2em]`、`schemes()` 误删 `tikzcd` 内 `\arrow` 及 `replaceCe`/`replacePu` 遇 `\\` 误切数学状态的问题，清理 `\vspace`/`\hspace` 等纯排版命令，`TikzCd` 新增 `from=r-c, to=r-c` 与按列自适应宽度绘制

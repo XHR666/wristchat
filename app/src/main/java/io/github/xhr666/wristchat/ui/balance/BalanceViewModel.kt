@@ -58,9 +58,8 @@ class BalanceViewModel(app: Application) : AndroidViewModel(app) {
     private val _updatedAtMillis = MutableLiveData(0L)
     val updatedAtMillis: LiveData<Long> = _updatedAtMillis
 
-    init {
-        refresh()
-    }
+    // 不在 init 中主动刷新：BalanceScreen 在实际切到余额页（page == 2）时才触发 refresh()，
+    // 避免预创建邻页时提前发网络请求和全盘扫描会话导致冷启动左右滑动卡顿。
 
     fun refresh() {
         if (!refreshGate.tryEnter()) return

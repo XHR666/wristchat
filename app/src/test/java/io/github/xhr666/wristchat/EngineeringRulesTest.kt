@@ -1755,4 +1755,195 @@ class EngineeringRulesTest {
         assertNotNull(parsed)
         assertEquals(bigBody.length, parsed!!.second.length)
     }
+
+    @Test fun `E1 代码块解析支持多行围栏拆分为可复制代码块并生成规范标题`() {
+        val htmlMd = "示例：\n```html\n<div>\n  <h1>hi</h1>\n</div>\n```"
+        val doc = io.github.xhr666.wristchat.data.RichDoc.parse(htmlMd)
+        val blocks = io.github.xhr666.wristchat.data.RichDoc.layoutForWidth(doc.nodes, 300) { 60 }
+        val code = blocks.filterIsInstance<io.github.xhr666.wristchat.data.RichDoc.RenderBlock.Code>().singleOrNull()
+        assertNotNull("多行短 HTML 代码块应拆分为带复制按钮的独立代码块: $blocks", code)
+        assertEquals("html", code!!.lang)
+        assertEquals("<div>\n  <h1>hi</h1>\n</div>", code.content)
+        assertFalse(code.isAsciiArt)
+
+        assertEquals("HTML", io.github.xhr666.wristchat.data.CodeBlockHeader.title("html", false))
+        assertEquals("PYTHON", io.github.xhr666.wristchat.data.CodeBlockHeader.title("py", false))
+        assertEquals("代码", io.github.xhr666.wristchat.data.CodeBlockHeader.title("", false))
+        assertEquals("字符图", io.github.xhr666.wristchat.data.CodeBlockHeader.title("ascii", true))
+    }
+
+    @Test fun `E2 手机同步支持日志附件下载头且未通过 PIN 校验返回 403`() {
+        val srv = io.github.xhr666.wristchat.data.SyncServer(
+            pin = "5678",
+            readConfig = { """{"model":"deepseek-flash"}""" },
+            applyConfig = { "已保存" },
+            readLog = { name -> "LOG:$name:line1\nline2" },
+        )
+        assertTrue(srv.start())
+        try {
+            fun fetch(reqPath: String): String {
+                java.net.Socket("127.0.0.1", srv.port).use { sock ->
+                    sock.soTimeout = 3000
+                    sock.getOutputStream().write("GET $reqPath HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                    sock.getOutputStream().flush()
+                    return sock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                }
+            }
+            val appDl = fetch("/logs/app?pin=5678&download=1")
+            assertTrue("单日志下载应返回 200: ${appDl.take(80)}", appDl.startsWith("HTTP/1.1 200 OK"))
+            assertTrue("单日志下载应带附件文件名头", appDl.contains("Content-Disposition: attachment; filename=\"wristchat-app.log\""))
+            assertTrue("单日志下载正文应包含 app 日志内容", appDl.contains("LOG:app:line1"))
+
+            val allDl = fetch("/logs/all?pin=5678&download=1")
+            assertTrue("汇总日志下载应返回 200", allDl.startsWith("HTTP/1.1 200 OK"))
+            assertTrue("汇总日志下载应带 wristchat-logs-all.txt 附件头", allDl.contains("Content-Disposition: attachment; filename=\"wristchat-logs-all.txt\""))
+            assertTrue("汇总日志应同时打包 crash/anr/app", allDl.contains("LOG:crash:line1") && allDl.contains("LOG:anr:line1") && allDl.contains("LOG:app:line1"))
+
+            val badPin = fetch("/logs/app?pin=0000&download=1")
+            assertTrue("错误 PIN 下载日志必须返回 403: ${badPin.take(80)}", badPin.startsWith("HTTP/1.1 403"))
+            assertFalse("错误 PIN 不得触发附件下载头", badPin.contains("Content-Disposition: attachment"))
+            assertFalse("错误 PIN 不得泄露日志正文", badPin.contains("LOG:app:line1"))
+        } finally {
+            srv.stop()
+        }
+    }
+
+    @Test fun `E3 手机同步服务商元数据含已配置密钥标注与切换联动脚本`() {
+        val entries = io.github.xhr666.wristchat.data.SyncProviderMeta.entries { id ->
+            id == io.github.xhr666.wristchat.data.Providers.DEEPSEEK || id == io.github.xhr666.wristchat.data.Providers.KIMI
+        }
+        assertEquals(listOf("deepseek", "qwen", "glm", "kimi", "volcano", "custom"), entries.map { it.id })
+        val ds = entries.first { it.id == "deepseek" }
+        assertTrue(ds.hasKey)
+        assertEquals("DeepSeek（有 API Key）", ds.label)
+        assertEquals("https://api.deepseek.com", ds.defaultBaseUrl)
+        assertEquals("/chat/completions", ds.defaultPath)
+
+        val qwen = entries.first { it.id == "qwen" }
+        assertFalse(qwen.hasKey)
+        assertEquals("通义千问", qwen.label)
+        assertEquals("https://dashscope.aliyuncs.com/compatible-mode/v1", qwen.defaultBaseUrl)
+
+        val kimi = entries.first { it.id == "kimi" }
+        assertTrue(kimi.hasKey)
+        assertEquals("Kimi（有 API Key）", kimi.label)
+        assertEquals("https://api.moonshot.cn/v1", kimi.defaultBaseUrl)
+
+        val srv = io.github.xhr666.wristchat.data.SyncServer(
+            pin = "5678",
+            readConfig = { """{"provider":"deepseek"}""" },
+            applyConfig = { "已保存" },
+        )
+        assertTrue(srv.start())
+        try {
+            java.net.Socket("127.0.0.1", srv.port).use { sock ->
+                sock.soTimeout = 3000
+                sock.getOutputStream().write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                sock.getOutputStream().flush()
+                val html = sock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                assertTrue("应包含服务商 API Key 状态提示", html.contains("id=\"apiKeyHint\""))
+                assertTrue("应包含日志下载按钮入口", html.contains("id=\"dlLogAll\"") && html.contains("id=\"dlLogApp\"") && html.contains("download=1"))
+                assertTrue("切换服务商应绑定 change 事件并联动切换 baseUrl 与 apiPath",
+                    html.contains("$('provider').addEventListener('change'") &&
+                        html.contains("defaultBaseUrl") &&
+                        html.contains("defaultPath"))
+            }
+        } finally {
+            srv.stop()
+        }
+    }
+
+    @Test fun `E4 亮色主题滚动条配色分离且滚动至底端顶端必须精确贴齐轨道两端`() {
+        val light = RimScroll.palette(isLight = true)
+        val dark = RimScroll.palette(isLight = false)
+        org.junit.Assert.assertNotEquals("亮色与暗色轨道色必须分离", dark.track, light.track)
+        org.junit.Assert.assertNotEquals("亮色与暗色滑块色必须分离", dark.thumb, light.thumb)
+        org.junit.Assert.assertNotEquals("亮色轨道与滑块不能同色", light.track, light.thumb)
+        val lightTrackAlpha = (light.track ushr 24) and 0xFF
+        assertTrue("亮色轨道应为半透明浅轨避免边缘黑缝: alpha=$lightTrackAlpha", lightTrackAlpha in 0x18..0x55)
+        val lightThumbR = ((light.thumb ushr 16) and 0xFF) / 255f
+        val darkThumbR = ((dark.thumb ushr 16) and 0xFF) / 255f
+        assertTrue("亮色主题滑块应为深色保证白底高对比: r=$lightThumbR", lightThumbR < 0.45f)
+        assertTrue("暗色主题滑块应为浅色保证黑底高对比: r=$darkThumbR", darkThumbR > 0.7f)
+
+        // 未测全前序条目高度时，只要已滚至底端（!canScrollForward），滑块必须精确贴齐轨道底端
+        val atBottom = RimScroll.fromKnownSizes(
+            firstIndex = 8,
+            firstOffset = 10,
+            total = 10,
+            viewport = 400,
+            spacing = 8,
+            beforePad = 90,
+            afterPad = 160,
+            knownSizes = mapOf(8 to 110, 9 to 120),
+            fromEnd = false,
+            canScrollBackward = true,
+            canScrollForward = false,
+        )
+        assertNotNull(atBottom)
+        assertEquals("正序滚到底端必须贴齐轨道最底", RimScroll.TRACK_START + RimScroll.TRACK_SWEEP, atBottom!!.first + atBottom.second, 0.01f)
+
+        val atTop = RimScroll.fromKnownSizes(
+            firstIndex = 0,
+            firstOffset = 0,
+            total = 10,
+            viewport = 400,
+            spacing = 8,
+            beforePad = 90,
+            afterPad = 160,
+            knownSizes = mapOf(0 to 110),
+            fromEnd = false,
+            canScrollBackward = false,
+            canScrollForward = true,
+        )
+        assertNotNull(atTop)
+        assertEquals("正序滚到顶端必须贴齐轨道最顶", RimScroll.TRACK_START, atTop!!.first, 0.01f)
+
+        val revOldest = RimScroll.fromKnownSizes(
+            firstIndex = 8,
+            firstOffset = 10,
+            total = 10,
+            viewport = 400,
+            spacing = 8,
+            beforePad = 40,
+            afterPad = 40,
+            knownSizes = mapOf(8 to 110, 9 to 120),
+            fromEnd = true,
+            canScrollBackward = true,
+            canScrollForward = false,
+        )
+        assertNotNull(revOldest)
+        assertEquals("倒序滚到最早消息顶端必须贴齐轨道最顶", RimScroll.TRACK_START, revOldest!!.first, 0.01f)
+
+        val revNewest = RimScroll.fromKnownSizes(
+            firstIndex = 0,
+            firstOffset = 0,
+            total = 10,
+            viewport = 400,
+            spacing = 8,
+            beforePad = 40,
+            afterPad = 40,
+            knownSizes = mapOf(0 to 110),
+            fromEnd = true,
+            canScrollBackward = false,
+            canScrollForward = true,
+        )
+        assertNotNull(revNewest)
+        assertEquals("倒序停在最新消息底端必须贴齐轨道最底", RimScroll.TRACK_START + RimScroll.TRACK_SWEEP, revNewest!!.first + revNewest.second, 0.01f)
+    }
+
+    @Test fun `E5 卡片缩放防水平滑帧抖动阈值过滤与右滑返回防竖滑误抢`() {
+        val (s1, a1) = io.github.xhr666.wristchat.ui.CenterFocusMath.compute(200f, 466f)
+        assertFalse("水平滑页纵坐标不变时不应触发状态写入",
+            io.github.xhr666.wristchat.ui.CenterFocusMath.shouldUpdate(s1, a1, s1, a1))
+        assertFalse("亚像素微抖动不应触发状态写入",
+            io.github.xhr666.wristchat.ui.CenterFocusMath.shouldUpdate(s1, a1, s1 + 0.0005f, a1 + 0.001f))
+        val (s2, a2) = io.github.xhr666.wristchat.ui.CenterFocusMath.compute(170f, 466f)
+        assertTrue("正常竖向滚动位移应平滑更新缩放与透明度",
+            io.github.xhr666.wristchat.ui.CenterFocusMath.shouldUpdate(s1, a1, s2, a2))
+
+        assertTrue("明确右滑手势应触发右滑返回", io.github.xhr666.wristchat.ui.SwipeBackMath.shouldStart(28f, 6f, 16f))
+        assertFalse("左滑不得被右滑返回容器吞掉", io.github.xhr666.wristchat.ui.SwipeBackMath.shouldStart(-28f, 4f, 16f))
+        assertFalse("斜向竖滑不得被右滑返回容器误抢", io.github.xhr666.wristchat.ui.SwipeBackMath.shouldStart(20f, -30f, 16f))
+    }
 }

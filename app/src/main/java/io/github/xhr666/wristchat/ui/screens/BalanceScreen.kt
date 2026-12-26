@@ -58,7 +58,7 @@ fun BalanceScreen(settings: SettingsStore) {
                 bottom = LocalListBottomPad.current,
             ),
         ) {
-            item {
+            item(key = "bal_peak") {
                 Column(Modifier.fillMaxWidth().centerFocus()) {
                     val ago = if (updatedMillis <= 0L) "" else {
                         val sec = ((tick - updatedMillis) / 1000).coerceAtLeast(0)
@@ -70,28 +70,26 @@ fun BalanceScreen(settings: SettingsStore) {
                         modifier = Modifier.fillMaxWidth().background(c.surface, RoundedCornerShape(16.dp)).padding(10.dp))
                 }
             }
-            item {
+            item(key = "bal_total") {
                 Text(ui?.total ?: "--", color = c.text, fontSize = 40.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 10.dp), textAlign = TextAlign.Center)
             }
-            item {
+            item(key = "bal_avail") {
                 Text(ui?.available ?: "", color = if (ui?.available?.contains("✓") == true) c.accent else c.hint,
                     fontSize = 12.sp, modifier = Modifier.fillMaxWidth().centerFocus(), textAlign = TextAlign.Center)
             }
-            item { Spacer(Modifier.height(8.dp)) }
-            item {
-                WCard("充值余额", ui?.toppedUp ?: "")
-                WCard("赠送余额", ui?.granted ?: "")
-                WCard("币种", ui?.currency ?: "")
+            item(key = "bal_sp1") { Spacer(Modifier.height(8.dp)) }
+            item(key = "bal_topup") { WCard("充值余额", ui?.toppedUp ?: "") }
+            item(key = "bal_grant") { WCard("赠送余额", ui?.granted ?: "") }
+            item(key = "bal_curr") { WCard("币种", ui?.currency ?: "") }
+            item(key = "bal_sp2") { Spacer(Modifier.height(4.dp)) }
+            item(key = "bal_today") { WCard("今日已用", ui?.todayUsage ?: "") }
+            if (!(ui?.todayTokens.isNullOrEmpty())) {
+                item(key = "bal_tokens") { WCard("今日 tokens", ui?.todayTokens ?: "") }
             }
-            item { Spacer(Modifier.height(4.dp)) }
-            item {
-                WCard("今日已用", ui?.todayUsage ?: "")
-                if (!(ui?.todayTokens.isNullOrEmpty())) WCard("今日 tokens", ui?.todayTokens ?: "")
-                WCard("本应用累计消费", ui?.appTotalCost ?: "")
-                WCard("用量来源", ui?.usageSource ?: "")
-            }
-            item {
+            item(key = "bal_total_cost") { WCard("本应用累计消费", ui?.appTotalCost ?: "") }
+            item(key = "bal_src") { WCard("用量来源", ui?.usageSource ?: "") }
+            item(key = "bal_hint") {
                 Text(ui?.hint ?: "", color = c.hint, fontSize = 10.sp, lineHeight = 14.sp,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 8.dp))

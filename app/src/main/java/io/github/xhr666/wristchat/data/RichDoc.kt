@@ -222,7 +222,7 @@ object RichDoc {
                     } else {
                         val isArt = looksLikeAsciiArt(inner, lang)
                         val maxWidth = inner.lineSequence().maxOfOrNull { visualLineWidth(it) } ?: 0
-                        if (inner.isNotEmpty() && (isArt || maxWidth >= 24)) {
+                        if (inner.isNotEmpty() && (isArt || maxWidth >= 24 || inner.contains('\n'))) {
                             foundSpecial = true
                             flushText()
                             out += Node.Code(lang, inner, isAsciiArt = isArt)
@@ -1031,5 +1031,24 @@ object RichDoc {
         val content = lines.joinToString("\n")
         val lang = if (unicodeCount > 0) "unicode" else "ascii"
         return Node.Code(lang, content, isAsciiArt = true) to end
+    }
+}
+
+/** 代码块标题归一化：把围栏语言标识格式化为简短大写标签（如 html → HTML），便于搭配右侧复制按钮显示。 */
+object CodeBlockHeader {
+    fun title(lang: String, isAsciiArt: Boolean): String {
+        val clean = lang.trim()
+        if (clean.isEmpty()) return if (isAsciiArt) "字符图" else "代码"
+        return when (clean.lowercase()) {
+            "ascii", "unicode", "art", "asciiart", "box", "tree" -> if (isAsciiArt) "字符图" else clean.uppercase()
+            "py" -> "PYTHON"
+            "js" -> "JAVASCRIPT"
+            "ts" -> "TYPESCRIPT"
+            "kt" -> "KOTLIN"
+            "sh", "zsh" -> "SHELL"
+            "yml" -> "YAML"
+            "md" -> "MARKDOWN"
+            else -> clean.uppercase()
+        }
     }
 }

@@ -16,9 +16,14 @@ class WristChatApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 只删已经不比当前版本新的包。下载完但没装上的包留着,给「安装已下载的包」用。
+        // 延后清理旧安装包，避免冷启动与首次左右滑动时在后台解析 APK 抢占 CPU
         runCatching {
-            Thread {
+            Thread({
+                try {
+                    Thread.sleep(5000)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
                 val installed = if (android.os.Build.VERSION.SDK_INT >= 28) {
                     packageManager.getPackageInfo(packageName, 0).longVersionCode
                 } else {
@@ -39,13 +44,22 @@ class WristChatApp : Application() {
                     }
                     if (!UpdateApk.newerThanInstalled(code, installed)) f.delete()
                 }
-            }.start()
+            }, "apk-cleanup").apply { isDaemon = true; start() }
         }
         settings = SettingsStore.newInstance(this)
-        settings.versionName = BuildConfig.VERSION_NAME
+        // 仅在版本变化时于后台同步写入版本号，避免每次冷启动在主线程执行 SharedPreferences.commit() 落盘卡顿
+        if (settings.versionName != BuildConfig.VERSION_NAME) {
+            Thread({ settings.versionName = BuildConfig.VERSION_NAME }, "ver-sync").apply {
+                isDaemon = true
+                start()
+            }
+        }
         // 旧模型名已下线(请求会被自动路由到 V4.1-Flash),统一改成新名 deepseek-flash
         if (settings.model.trim().lowercase() in setOf("deepseek-v4-flash", "deepseek-v4-flash-vision-exp")) {
-            settings.model = "deepseek-flash"
+            Thread({ settings.model = "deepseek-flash" }, "model-migrate").apply {
+                isDaemon = true
+                start()
+            }
         }
         installCrashLog()
         installAnrWatchdog()

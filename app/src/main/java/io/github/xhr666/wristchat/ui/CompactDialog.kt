@@ -44,7 +44,22 @@ fun CompactDialog(
 ) {
     val c = LocalWrist.current
     val scroll = rememberScrollState()
-    val scope = rememberCoroutineScope()
+    val crownAcc = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val crownSignals = remember {
+        kotlinx.coroutines.flow.MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+        )
+    }
+    LaunchedEffect(scroll) {
+        crownSignals.collect {
+            while (true) {
+                val px = crownAcc.getAndSet(0).coerceIn(-1200, 1200)
+                if (px == 0) break
+                runCatching { scroll.scroll { scrollBy(px.toFloat()) } }
+            }
+        }
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -64,8 +79,11 @@ fun CompactDialog(
                                 else -mapped.getAxisValue(android.view.MotionEvent.AXIS_VSCROLL)
                                 val factor = android.view.ViewConfiguration.get(composeView.context).scaledVerticalScrollFactor
                                 if (kotlin.math.abs(v) > 0.001f) {
-                                    val px = CrownStep.dialogDelta(v, factor)
-                                    if (px != 0f) scope.launch { scroll.scrollBy(px) }
+                                    val px = CrownStep.dialogDelta(v, factor).toInt()
+                                    if (px != 0) {
+                                        crownAcc.addAndGet(px)
+                                        crownSignals.tryEmit(Unit)
+                                    }
                                     return true
                                 }
                             }
@@ -183,7 +201,7 @@ fun CompactDialog(
 fun CompactRows(items: List<String>, checked: Int? = null, onPick: (Int) -> Unit) {
     val c = LocalWrist.current
     val scroll = LocalDialogScroll.current ?: rememberScrollState()
-    Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp)) {
         items.forEachIndexed { i, s ->
             if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
             Text(
