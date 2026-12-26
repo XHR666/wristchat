@@ -34,11 +34,19 @@ data class BalanceUi(
     val supportsBalance: Boolean,
 )
 
+/** 余额刷新单飞门控：防止自动刷新与手动点击并发重入导致本地记账差值重复累加。 */
+class RefreshGate {
+    private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun tryEnter(): Boolean = busy.compareAndSet(false, true)
+    fun exit() { busy.set(false) }
+}
+
 class BalanceViewModel(app: Application) : AndroidViewModel(app) {
 
     val settings: SettingsStore = (app as WristChatApp).settings
     private val repo = BalanceRepository(settings)
     private val sessionStore = SessionStore(app)
+    private val refreshGate = RefreshGate()
 
     private val _ui = MutableLiveData<BalanceUi?>(null)
     val ui: LiveData<BalanceUi?> = _ui
@@ -55,7 +63,9 @@ class BalanceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
+        if (!refreshGate.tryEnter()) return
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
             val result = repo.fetch()
             val supports = settings.providerId == SettingsStore.PROVIDER_DEEPSEEK
             val nowSec = System.currentTimeMillis() / 1000
@@ -96,6 +106,9 @@ class BalanceViewModel(app: Application) : AndroidViewModel(app) {
             _ui.postValue(ui)
             _updatedAt.postValue(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()))
             _updatedAtMillis.postValue(System.currentTimeMillis())
+            } finally {
+                refreshGate.exit()
+            }
         }
     }
 

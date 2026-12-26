@@ -36,6 +36,8 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
     LaunchedEffect(currentPage) {
         if (currentPage == 0) { kotlinx.coroutines.delay(200); vm.refreshSessions() }
     }
+    var actionTarget by remember { mutableStateOf<SessionStore.SessionBrief?>(null) }
+    var renameTarget by remember { mutableStateOf<SessionStore.SessionBrief?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionStore.SessionBrief?>(null) }
 
     ScreenScaffold(
@@ -62,7 +64,7 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
                                 vm.setCurrentSession(s.id)
                                 onOpenChat()
                             },
-                        onLongClick = { deleteTarget = s },
+                        onLongClick = { actionTarget = s },
                     )
                 }
                 item { Spacer(Modifier.height(4.dp)) }
@@ -79,6 +81,31 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
         RotaryList(listState, enabled = currentPage == 0)
     }
 
+    actionTarget?.let { s ->
+        WChoice(
+            title = s.title.ifBlank { "新会话" }.take(12),
+            items = listOf("重命名", "删除会话"),
+            checked = -1,
+            onPick = { idx ->
+                actionTarget = null
+                if (idx == 0) renameTarget = s else deleteTarget = s
+            },
+            onCancel = { actionTarget = null },
+        )
+    }
+    renameTarget?.let { s ->
+        WInput(
+            title = "重命名会话",
+            initial = s.title.ifBlank { "新会话" },
+            okText = "保存",
+            onOk = { title ->
+                val clean = title.trim()
+                if (clean.isNotEmpty()) vm.renameSession(s.id, clean.take(24))
+                renameTarget = null
+            },
+            onCancel = { renameTarget = null },
+        )
+    }
     deleteTarget?.let { s ->
         WConfirm("删除会话", "删除「${s.title.take(14)}」?不可恢复",
             okText = "删除", onOk = { vm.deleteSession(s.id); deleteTarget = null },

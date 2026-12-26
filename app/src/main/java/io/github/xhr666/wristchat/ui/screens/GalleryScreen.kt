@@ -30,6 +30,12 @@ import java.io.File
 /** 相册条目:来自系统媒体库(uri)或 App 目录(file) */
 data class GalleryItem(val uri: Uri?, val file: File?, val date: Long, val name: String)
 
+/** 相册权限展示规则：未授权时必须给出授权入口，不能静默显示空目录。 */
+object GalleryPerm {
+    fun shouldShowPrompt(granted: Boolean, itemCount: Int): Boolean = !granted && itemCount == 0
+    fun shouldShowBanner(granted: Boolean, itemCount: Int): Boolean = !granted && itemCount > 0
+}
+
 /**
  * 内置相册(不调用系统选择器):
  * - 数据源:① 系统媒体库图片(截图/照片) ② App 目录 filesDir/images
@@ -44,7 +50,6 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var nonce by remember { mutableStateOf(0) }
     var sizeInfo by remember { mutableStateOf("") }
-    var needPerm by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<GalleryItem>() }
     // 读系统媒体库需要权限:Android 13+ 是 READ_MEDIA_IMAGES,12 及以下是 READ_EXTERNAL_STORAGE
     val permName = remember {
@@ -58,7 +63,6 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { ok ->
         granted = ok
-        needPerm = !ok
         nonce++
     }
 
@@ -126,7 +130,11 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
             onHeaderSwipeBack = onBack,
         ) {
             Column(Modifier.fillMaxSize()) {
-            if (needPerm && items.isEmpty()) {
+            if (loading) {
+                Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
+                    Text("扫描中…", color = c.hint, fontSize = 12.sp)
+                }
+            } else if (GalleryPerm.shouldShowPrompt(granted, items.size)) {
                 Column(
                     Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -137,16 +145,18 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     SmallAction("去授权") { permLauncher.launch(permName) }
                 }
-            } else if (loading) {
-                Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
-                    Text("扫描中…", color = c.hint, fontSize = 12.sp)
-                }
             } else if (items.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
                     Text("没有找到图片\n(手表截图/照片或应用目录里的图片)", color = c.hint, fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             } else {
+                if (GalleryPerm.shouldShowBanner(granted, items.size)) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+                        Text("点此授权读取手表相册", color = c.accent, fontSize = 11.sp,
+                            modifier = Modifier.clickable { permLauncher.launch(permName) }.padding(4.dp))
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     // weight(1f):把剩余高度给网格,底部"完成"按钮才有位置

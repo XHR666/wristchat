@@ -220,6 +220,6 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val MAX_SESSIONS = 20
-        const val MAX_MESSAGES = 100
+        const val MAX_MESSAGES = 500
     }
 }

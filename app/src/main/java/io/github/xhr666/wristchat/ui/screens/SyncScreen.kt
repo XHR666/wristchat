@@ -1,10 +1,13 @@
 package io.github.xhr666.wristchat.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,34 +15,81 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.xhr666.wristchat.WristChatApp
 import io.github.xhr666.wristchat.data.SettingsStore
 import io.github.xhr666.wristchat.data.SkillStore
+import io.github.xhr666.wristchat.data.SyncNetwork
 import io.github.xhr666.wristchat.data.SyncServer
 import io.github.xhr666.wristchat.ui.LocalCurrentPage
 import io.github.xhr666.wristchat.ui.LocalWrist
 import io.github.xhr666.wristchat.ui.RotaryGate
 import io.github.xhr666.wristchat.ui.RotaryScroll
 import io.github.xhr666.wristchat.ui.SmallAction
-import io.github.xhr666.wristchat.ui.roundInset
 import io.github.xhr666.wristchat.ui.common.QrUtil
 import io.github.xhr666.wristchat.ui.settings.SettingsViewModel
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** 手机同步全屏页:二维码 + 地址 + 密钥;离开即停 */
+/** 手机同步全屏页:二维码 + 地址 + 密钥;离开即停。同步期间保持亮屏避免手表休眠断流。 */
 @Composable
 fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> Unit) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val c = LocalWrist.current
     var server by remember { mutableStateOf<SyncServer?>(null) }
+    var candidates by remember { mutableStateOf<List<SyncNetwork.NetCandidate>>(emptyList()) }
+    var candIdx by remember { mutableIntStateOf(0) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
     var url by remember { mutableStateOf("") }
+    var ifaceLabel by remember { mutableStateOf("") }
     var qr by remember { mutableStateOf<Bitmap?>(null) }
+    var hitCount by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("正在启动同步服务…") }
+
+    // 同步页停留期间保持亮屏、唤醒并保持 WiFi 低延迟在线，避免手表休眠或仅走蓝牙代理导致扫码超时
+    DisposableEffect(view, ctx) {
+        val prev = view.keepScreenOn
+        view.keepScreenOn = true
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val wifiCb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                mainHandler.post { refreshNonce++ }
+            }
+            override fun onLinkPropertiesChanged(
+                network: android.net.Network,
+                linkProperties: android.net.LinkProperties,
+            ) {
+                mainHandler.post { refreshNonce++ }
+            }
+            override fun onLost(network: android.net.Network) {
+                mainHandler.post { refreshNonce++ }
+            }
+        }
+        val wifiRequested = runCatching {
+            val req = android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            cm?.requestNetwork(req, wifiCb)
+            true
+        }.getOrDefault(false)
+        val wifiLock = runCatching {
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+            wm?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "wristchat:sync")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
+        onDispose {
+            view.keepScreenOn = prev
+            if (wifiRequested) runCatching { cm?.unregisterNetworkCallback(wifiCb) }
+            runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { server?.stop() }
@@ -49,6 +99,7 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
         val s = settings
         if (s.syncPin.length != 4) s.syncPin = (1000..9999).random().toString()
         val app = ctx.applicationContext as WristChatApp
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val svc = SyncServer(
             pin = s.syncPin,
             readConfig = { configJson(settings) },
@@ -61,20 +112,41 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
                     else -> "(未知日志:$name)"
                 }
             },
+            onHit = { mainHandler.post { hitCount++ } },
         )
-        if (svc.start()) {
+        val started = withContext(Dispatchers.IO) { svc.start() }
+        if (started) {
             server = svc
-            val ip = svc.localIp()
-            if (ip == null) {
-                status = "已启动,但未取到 IP。请确认手表已连接 WiFi(手机需同网)"
-            } else {
-                url = "http://$ip:${svc.port}"
-                qr = QrUtil.generate(url, (150 * ctx.resources.displayMetrics.density).toInt())
-                status = "扫码或用浏览器打开下方地址,先输入密钥"
-            }
+            refreshNonce++
         } else {
             status = "启动失败,请重试"
         }
+    }
+
+    // 在 IO 线程刷新局域网候选地址并生成二维码
+    LaunchedEffect(server, refreshNonce) {
+        val svc = server ?: return@LaunchedEffect
+        val list = withContext(Dispatchers.IO) { svc.localCandidates(ctx) }
+        candidates = list
+        if (candIdx >= list.size) candIdx = 0
+        if (list.isEmpty()) {
+            url = ""
+            ifaceLabel = ""
+            qr = null
+            status = "未检测到 WiFi 局域网 IP（已自动跳过蜂窝网卡）。请先让手表连接与手机相同的 WiFi，再点右上角刷新"
+        }
+    }
+
+    LaunchedEffect(server, candidates, candIdx) {
+        val svc = server ?: return@LaunchedEffect
+        val pick = candidates.getOrNull(candIdx) ?: return@LaunchedEffect
+        val nextUrl = "http://${pick.ip}:${svc.port}"
+        url = nextUrl
+        ifaceLabel = pick.iface
+        io.github.xhr666.wristchat.data.AppLog.i("sync", "addr iface=${pick.iface} ip=${pick.ip} port=${svc.port} total=${candidates.size}")
+        val sizePx = (160 * ctx.resources.displayMetrics.density).toInt().coerceIn(180, 420)
+        qr = withContext(Dispatchers.IO) { QrUtil.generate(nextUrl, sizePx) }
+        status = if (hitCount > 0) "已收到手机连接($hitCount 次)" else "扫码或用浏览器打开下方地址,先输入密钥"
     }
 
     // 圆屏:顶栏按上沿弦宽内缩，中段与底部按钮留足圆屏底部滚入中线空间
@@ -104,36 +176,54 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
             Text("手机同步", color = c.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-            Spacer(Modifier.width(30.dp))
+            SmallAction("⟳") { refreshNonce++ }
         }
         Spacer(Modifier.height(6.dp))
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(status, color = c.hint, fontSize = 12.sp, textAlign = TextAlign.Center)
+            Text(
+                if (hitCount > 0) "已收到手机连接($hitCount 次)" else status,
+                color = if (hitCount > 0) c.accent else c.hint,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
             qr?.let {
                 Image(
                     bitmap = it.asImageBitmap(), contentDescription = "二维码",
                     modifier = Modifier
-                        .size(146.dp)
+                        .size(148.dp)
                         .padding(6.dp)
                         .background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                        .padding(4.dp),
+                        .padding(8.dp),
                 )
             }
             Spacer(Modifier.height(6.dp))
-            Text(url, color = c.text, fontSize = 11.sp, textAlign = TextAlign.Center)
+            if (url.isNotEmpty()) {
+                Text(url, color = c.text, fontSize = 11.sp, textAlign = TextAlign.Center)
+                if (ifaceLabel.isNotBlank()) {
+                    Text("网卡:$ifaceLabel" + if (candidates.size > 1) " (${candIdx + 1}/${candidates.size})" else "",
+                        color = c.hint, fontSize = 10.sp)
+                }
+            }
             Text("密钥:${settings.syncPin}", color = c.text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            Text("手机需与手表同一网络;打开网页先输入密钥", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
-            Text("日志:连上后网页底部「打开日志页」(崩溃/卡死/运行日志)", color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
-                androidx.compose.material3.TextButton(onClick = {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("sync", "$url\nPIN:${settings.syncPin}"))
-                }) { Text("复制地址", color = c.accent, fontSize = 12.sp) }
-                androidx.compose.material3.TextButton(onClick = { onClose() }) { Text("停止并返回", color = c.accent, fontSize = 12.sp) }
+            Text("请关闭手机代理/VPN，确认手表与手机连同一 WiFi（部分公共 WiFi 开启了设备隔离会导致超时）",
+                color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                if (candidates.size > 1) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        candIdx = (candIdx + 1) % candidates.size
+                    }) { Text("切换IP", color = c.accent, fontSize = 12.sp) }
+                }
+                if (url.isNotEmpty()) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("sync", "$url\nPIN:${settings.syncPin}"))
+                    }) { Text("复制地址", color = c.accent, fontSize = 12.sp) }
+                }
+                androidx.compose.material3.TextButton(onClick = { onClose() }) { Text("停止", color = c.accent, fontSize = 12.sp) }
             }
         }
     }
@@ -181,4 +271,4 @@ private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: Strin
         }
         "已保存"
     } catch (e: Exception) { "保存失败:${e.message}" }
-    }
+}

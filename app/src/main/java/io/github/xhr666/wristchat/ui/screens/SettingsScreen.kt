@@ -352,7 +352,13 @@ private fun LazyListScope.netRows(s: SettingsStore, d: DialogController) {
     item { WCard("失败后自动重试", "${s.retryCount} 次") {
         d.num("重试次数(0-5)", s.retryCount.toFloat(), 0f, 5f) { s.retryCount = it.toInt() }
     } }
-    item { WCard("说明", "连接失败或服务暂时不可用时，按这个次数再请求。对话页会显示正在重连和第几次。") }
+    item { WCard("请求超时(秒)", "${s.netTimeoutSec} 秒") {
+        d.num("请求超时(20-180 秒)", s.netTimeoutSec.toFloat(), 20f, 180f) { s.netTimeoutSec = it.toInt() }
+    } }
+    item { WCard("User-Agent", s.userAgent) {
+        d.input("User-Agent", s.userAgent) { s.userAgent = it }
+    } }
+    item { WCard("说明", "连接失败或服务暂时不可用时，按重试次数与超时设置自动重连。") }
 }
 
 private fun LazyListScope.searchRows(s: SettingsStore, d: DialogController) {
@@ -482,18 +488,35 @@ private fun LazyListScope.assistantRows(s: SettingsStore, vm: SettingsViewModel,
 private fun LazyListScope.quickRows(s: SettingsStore, d: DialogController) {
     s.rev
     item { WCard("＋ 添加快捷输入", "单行,上限 20") { quickEditDialog(s, d, null, null) } }
-    // 以设置版本号为 key:增删改后立刻刷新(原来要退出再进才看到)
+    // 以设置版本号为 key:增删改后立刻刷新
     val quick = s.getQuickInputs()
     quick.forEachIndexed { i, q ->
-        item { WCard(q.take(26), "点击编辑") { quickEditDialog(s, d, q, i) } }
+        item {
+            WCard(
+                title = q.take(26),
+                value = "点击编辑 · 长按删除",
+                onLongClick = {
+                    d.confirm("删除快捷输入", "删除「${q.take(18)}」?", ok = "删除") {
+                        s.setQuickInputs(QuickInputOps.removeAt(s.getQuickInputs(), i))
+                    }
+                },
+            ) { quickEditDialog(s, d, q, i) }
+        }
     }
 }
 
 private fun quickEditDialog(s: SettingsStore, d: DialogController, existing: String?, index: Int?) {
-    d.input(if (existing == null) "添加快捷输入" else "编辑快捷输入", existing ?: "") { text ->
+    d.input(if (existing == null) "添加快捷输入" else "编辑快捷输入(留空删除)", existing ?: "") { text ->
         val v = text.trim()
-        if (v.isEmpty()) { d.text("提示", "内容为空"); return@input }
         val l = s.getQuickInputs().toMutableList()
+        if (v.isEmpty()) {
+            if (existing != null && index != null && index in l.indices) {
+                s.setQuickInputs(QuickInputOps.removeAt(l, index))
+            } else {
+                d.text("提示", "内容为空")
+            }
+            return@input
+        }
         if (existing == null) { if (l.size >= 20) { d.text("提示", "已达 20 条上限"); return@input }; l.add(v) }
         else if (index != null && index < l.size) l[index] = v
         s.setQuickInputs(l)
@@ -937,8 +960,8 @@ private fun LazyListScope.logRows(openLog: (String) -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MemoryDialog(vm: SettingsViewModel, onClose: () -> Unit) {
-    var tick by remember { mutableIntStateOf(0) }
-    val mems = remember(tick) { vm.memoryStore.list() }
+    val mems by vm.memories.observeAsState(emptyList())
+    val scope = rememberCoroutineScope()
     var focus by remember { mutableStateOf<io.github.xhr666.wristchat.data.MemoryItem?>(null) }
     var deleting by remember { mutableStateOf(false) }
     val c = LocalWrist.current
@@ -960,14 +983,15 @@ private fun MemoryDialog(vm: SettingsViewModel, onClose: () -> Unit) {
                 Text(focus!!.content, color = c.text, fontSize = 13.sp)
                 Text("删除记忆", color = c.accent, fontSize = 15.sp,
                     modifier = Modifier.fillMaxWidth().clickable {
-                        vm.deleteMemory(focus!!.id)
+                        val id = focus!!.id
                         focus = null
                         deleting = false
-                        tick++
+                        scope.launch(Dispatchers.IO) { vm.deleteMemory(id) }
                     }.padding(vertical = 10.dp))
             }
             focus != null -> Text(focus!!.content, color = c.text, fontSize = 13.sp,
                 modifier = Modifier.verticalScroll(scroll))
+            mems.isEmpty() -> Text("暂无记忆", color = c.hint, fontSize = 13.sp, textAlign = TextAlign.Center)
             else -> Column(Modifier.verticalScroll(scroll)) {
                 mems.forEachIndexed { i, m ->
                     if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
@@ -1040,4 +1064,10 @@ object ScaleOptionMatch {
         }
         return bestIdx
     }
+}
+
+/** 快捷输入列表安全删除。 */
+object QuickInputOps {
+    fun removeAt(items: List<String>, index: Int): List<String> =
+        if (index in items.indices) items.filterIndexed { i, _ -> i != index } else items
 }

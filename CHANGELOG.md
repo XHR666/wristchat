@@ -1,5 +1,12 @@
 # CHANGELOG
 
+## 2026-12-26 · v0.8.33(授权发布)
+- 版本:versionCode 73 / versionName 0.8.33
+- 局域网手机同步超时修复：新增 `SyncNetwork` 局域网选址（优先 `ConnectivityManager` WiFi/以太网私有 IPv4，直接剔除 `rmnet*`/`ccmni*`/`pdp*`/`wwan*`/`seth_lte*`/`clat*`/`v4-*`/`dummy*` 等蜂窝与虚拟网卡及链路本地地址）；`SyncServer` 显式绑定 `0.0.0.0` 并将固定 2 线程池改为带 24 并发信号量的按需线程池（`soTimeout = 6s`、`tcpNoDelay = true`、缓冲读取与请求头长度上限、`/favicon.ico` 直接回 `204`、支持 `HEAD`），消除手机浏览器并发预连接阻塞超时；`SyncOverlay` 停留期间保持亮屏、主动申请 `TRANSPORT_WIFI` 网络并持有低延迟 `WifiLock`（退出即释放），服务启动与二维码生成移出主线程，增加网卡/多 IP 切换、刷新按钮、二维码白边留白与实时连接计数
+- 全功能可用性修复：修复内置相册首次无权限打开无授权入口的问题（`GalleryPerm`）；快捷输入支持长按或清空删除（`QuickInputOps`）；在「偏好设置 → 网络」补齐「请求超时（秒）」与「User-Agent」项；长按会话卡片支持重命名与删除；`/new` 与 `/clear` 改为状态提示消除异步写入旧会话竞态；余额页新增 `RefreshGate` 单飞门控防并发刷新重复累加当日消费；记忆弹窗改用 `observeAsState` 与后台 IO 删除并补齐空态提示；离开聊天页或点输入框自动收起快捷面板；聊天导入单会话消息上限提升至 500 条
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 100 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.32 为 97 / 0 / 0；隔离副本 4 组变异自证 M19–M22 期望红集 == 实际红集）
+- 未验:真机（手表端局域网手机同步、WiFi 唤醒与全功能交互）
+
 ## 2026-12-26 · v0.8.32(授权发布)
 - 版本:versionCode 72 / versionName 0.8.32
 - 应用内更新下载修复：显式处理 `301/302/303/307/308` 重定向链、补齐 `User-Agent` 与 `Accept-Encoding: identity`、仅对 `api.github.com` 携带 `Accept: application/octet-stream`、新增 GitHub API 资产下载与 `.sha256` 双通道回退及 16 KB 流式哈希校验；修复首次断点续传误清残包、`HTTP 416` 死循环、`HTTP 200` 进度错位与无 `.sha256` 时未校验 `apkSize` 导致误装残包的问题；完整记录并展示下载失败具体原因

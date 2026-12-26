@@ -1,10 +1,115 @@
 package io.github.xhr666.wristchat.data
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Semaphore
+
+/** 局域网网卡与 IPv4 选择器：优先 WiFi/以太网局域网私有 IP，跳过 eSIM/VPN/链路本地地址。 */
+object SyncNetwork {
+    data class NetCandidate(val iface: String, val ip: String, val isLinkLocal: Boolean = false)
+
+    // 蜂窝/隧道翻译/虚拟占位网卡不可能从局域网手机直连，直接剔除避免生成必超时的二维码
+    private val unreachablePrefixes = listOf("rmnet", "ccmni", "pdp", "wwan", "seth_lte", "clat", "v4-", "dummy", "lo")
+    private val deprioritizedPrefixes = listOf("tun", "tap", "ppp", "p2p")
+
+    fun isPrivateLanIp(ip: String): Boolean {
+        val parts = ip.split('.')
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        return a == 10 || (a == 192 && b == 168) || (a == 172 && b in 16..31)
+    }
+
+    fun rankCandidates(candidates: List<NetCandidate>): List<NetCandidate> {
+        val filtered = candidates.filter { c ->
+            val name = c.iface.lowercase()
+            c.ip.isNotBlank() &&
+                !c.isLinkLocal &&
+                !c.ip.startsWith("127.") &&
+                !c.ip.startsWith("169.254.") &&
+                c.ip != "0.0.0.0" &&
+                unreachablePrefixes.none { name.startsWith(it) }
+        }
+        val sorted = filtered.sortedWith(compareBy<NetCandidate>({ score(it) }, { it.iface }, { it.ip }))
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<NetCandidate>(sorted.size)
+        for (c in sorted) {
+            if (seen.add(c.ip)) out += c
+        }
+        return out
+    }
+
+    private fun score(c: NetCandidate): Int {
+        val name = c.iface.lowercase()
+        val priv = isPrivateLanIp(c.ip)
+        val isWifiOrEth = name.startsWith("wlan") || name.startsWith("wifi") || name.startsWith("eth")
+        val isHotspot = name.startsWith("ap") || name.startsWith("swlan") || name.startsWith("softap")
+        val isDeprioritized = deprioritizedPrefixes.any { name.startsWith(it) }
+        val isBtOrUsb = name.startsWith("bt-pan") || name.startsWith("bnep") || name.startsWith("rndis") || name.startsWith("usb")
+        return when {
+            isWifiOrEth && priv -> 0
+            isHotspot && priv -> 1
+            !isDeprioritized && !isBtOrUsb && priv -> 2
+            isBtOrUsb && priv -> 3
+            isWifiOrEth -> 4
+            !isDeprioritized -> 5
+            else -> 9
+        }
+    }
+
+    fun discoverLanCandidates(ctx: Context? = null): List<NetCandidate> {
+        val found = ArrayList<NetCandidate>()
+        // 1. 优先从系统 ConnectivityManager 获取当前已连接的 WiFi/以太网网卡 IPv4
+        if (ctx != null) {
+            runCatching {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                val netList = LinkedHashSet<android.net.Network>()
+                cm?.activeNetwork?.let { netList += it }
+                @Suppress("DEPRECATION")
+                cm?.allNetworks?.let { netList.addAll(it) }
+                for (net in netList) {
+                    val caps = cm?.getNetworkCapabilities(net) ?: continue
+                    if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                        !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    ) continue
+                    val lp = cm.getLinkProperties(net) ?: continue
+                    val ifName = lp.interfaceName?.ifBlank { "wlan0" } ?: "wlan0"
+                    for (la in lp.linkAddresses) {
+                        val addr = la.address
+                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                            val ip = addr.hostAddress ?: continue
+                            found += NetCandidate(ifName, ip, addr.isLinkLocalAddress)
+                        }
+                    }
+                }
+            }
+        }
+        // 2. 枚举全部启用网卡作为补充
+        runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (iface in ifaces) {
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name ?: ""
+                for (addr in iface.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        found += NetCandidate(name, ip, addr.isLinkLocalAddress)
+                    }
+                }
+            }
+        }
+        return rankCandidates(found)
+    }
+}
 
 /**
  * 手机同步:手表端临时 HTTP 服务(仅局域网,带 PIN)。
@@ -16,56 +121,96 @@ class SyncServer(
     private val readConfig: () -> String,
     private val applyConfig: (String) -> String,
     private val readLog: (String) -> String = { "" },
+    private val onHit: ((String) -> Unit)? = null,
 ) {
     @Volatile private var serverSocket: ServerSocket? = null
     @Volatile private var running = false
     private var thread: Thread? = null
-    private var pool: java.util.concurrent.ExecutorService? = null
+    private var pool: ExecutorService? = null
+    private val permits = Semaphore(24)
     var port: Int = 0
         private set
 
     fun start(): Boolean {
         return try {
-            serverSocket = ServerSocket(0)
-            port = serverSocket!!.localPort
+            val ss = ServerSocket()
+            ss.reuseAddress = true
+            ss.bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), 0), 32)
+            serverSocket = ss
+            port = ss.localPort
             running = true
-            pool = Executors.newFixedThreadPool(2)
-            thread = Thread { acceptLoop() }.apply { isDaemon = true; start() }
+            // 手机浏览器会同时打开多条空闲预连接和 favicon 请求，使用按需线程池避免固定 2 线程被占满超时
+            pool = Executors.newCachedThreadPool { r ->
+                Thread(r, "sync-http").apply { isDaemon = true }
+            }
+            thread = Thread({ acceptLoop() }, "sync-accept").apply { isDaemon = true; start() }
+            AppLog.i("sync", "start port=$port")
             true
         } catch (e: Exception) {
+            AppLog.i("sync", "start err ${e.javaClass.simpleName}: ${e.message}")
             false
         }
     }
 
     fun stop() {
         running = false
-        try { serverSocket?.close() } catch (e: Exception) {}
+        try { serverSocket?.close() } catch (_: Exception) {}
         thread?.interrupt()
         pool?.shutdownNow()
         serverSocket = null
     }
 
-    fun localIp(): String? = try {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull { !it.isLoopbackAddress }?.hostAddress
-    } catch (e: Exception) { null }
+    fun localCandidates(ctx: Context? = null): List<SyncNetwork.NetCandidate> =
+        SyncNetwork.discoverLanCandidates(ctx)
+
+    fun localIp(ctx: Context? = null): String? =
+        localCandidates(ctx).firstOrNull()?.ip
 
     private fun acceptLoop() {
         while (running) {
-            val client = try { serverSocket?.accept() ?: return } catch (e: Exception) { return }
-            pool?.execute { handle(client) }
+            val client = try { serverSocket?.accept() ?: return } catch (_: Exception) { return }
+            if (!permits.tryAcquire()) {
+                try { client.close() } catch (_: Exception) {}
+                continue
+            }
+            try {
+                pool?.execute {
+                    try {
+                        handle(client)
+                    } finally {
+                        permits.release()
+                    }
+                } ?: run {
+                    permits.release()
+                    try { client.close() } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {
+                permits.release()
+                try { client.close() } catch (_: Exception) {}
+            }
         }
     }
 
     private fun handle(socket: Socket) {
         try {
-            socket.soTimeout = 20000
-            val req = readHttpRequest(socket.getInputStream()) ?: return
-            val path = req.first
-            val body = req.second
+            socket.tcpNoDelay = true
+            socket.soTimeout = 6000
+            val bufferedIn = java.io.BufferedInputStream(socket.getInputStream(), 4096)
+            val req = readHttpRequestWithMethod(bufferedIn) ?: return
+            val method = req.first
+            val path = req.second
+            val body = req.third
+            val out = socket.getOutputStream()
+
+            if (path == "/favicon.ico") {
+                out.write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                return
+            }
+
+            val cleanPath = path.substringBefore('?')
+            AppLog.i("sync", "req $method $cleanPath")
+            onHit?.invoke(cleanPath)
 
             val response = when {
                 path.startsWith("/api/config") -> handleConfig(path)
@@ -78,14 +223,15 @@ class SyncServer(
                 path.startsWith("/logs/") -> "text/plain; charset=utf-8"
                 else -> "text/html; charset=utf-8"
             }
-            val out = socket.getOutputStream()
             val bytes = response.toByteArray(Charsets.UTF_8)
             out.write("HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n".toByteArray())
-            out.write(bytes)
+            if (!method.equals("HEAD", ignoreCase = true)) {
+                out.write(bytes)
+            }
             out.flush()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         } finally {
-            try { socket.close() } catch (e: Exception) {}
+            try { socket.close() } catch (_: Exception) {}
         }
     }
 
@@ -161,14 +307,22 @@ class SyncServer(
     companion object {
         /** 按 HTTP 原始字节解析请求行、头部与 UTF-8 请求体，避免把 Content-Length 字节数当字符数读导致中文请求超时。 */
         fun readHttpRequest(stream: java.io.InputStream): Pair<String, String>? {
+            val r = readHttpRequestWithMethod(stream) ?: return null
+            return r.second to r.third
+        }
+
+        fun readHttpRequestWithMethod(stream: java.io.InputStream): Triple<String, String, String>? {
             val requestLine = readAsciiLine(stream) ?: return null
             val parts = requestLine.split(" ")
             if (parts.size < 2) return null
+            val method = parts[0]
             val path = parts[1]
             var contentLength = 0
-            while (true) {
+            var headerLines = 0
+            while (headerLines < 128) {
                 val line = readAsciiLine(stream) ?: break
                 if (line.isEmpty()) break
+                headerLines++
                 if (line.startsWith("Content-Length:", ignoreCase = true)) {
                     contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
                 }
@@ -184,7 +338,7 @@ class SyncServer(
                 }
                 String(buf, 0, off, Charsets.UTF_8)
             } else ""
-            return path to body
+            return Triple(method, path, body)
         }
 
         private fun readAsciiLine(stream: java.io.InputStream): String? {
@@ -193,7 +347,10 @@ class SyncServer(
             if (b < 0) return null
             while (b >= 0) {
                 if (b == '\n'.code) break
-                if (b != '\r'.code) out.write(b)
+                if (b != '\r'.code) {
+                    if (out.size() >= 8192) return null
+                    out.write(b)
+                }
                 b = stream.read()
             }
             return String(out.toByteArray(), Charsets.ISO_8859_1)

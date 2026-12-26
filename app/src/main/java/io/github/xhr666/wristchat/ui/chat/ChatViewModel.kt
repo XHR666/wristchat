@@ -319,8 +319,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (!text.startsWith("/")) return false
         val parts = text.split(Regex("\\s+"), limit = 2)
         return when (parts[0]) {
-            "/new" -> { newSession(); pushLocal("已新建会话"); true }
-            "/clear" -> { clearMessages(); pushLocal("已清空当前会话"); true }
+            "/new" -> { newSession(); flashStatus("已新建会话"); true }
+            "/clear" -> { clearMessages(); flashStatus("已清空当前会话"); true }
             "/remember" -> {
                 val content = parts.getOrNull(1)?.trim()
                 if (content.isNullOrBlank()) pushLocal("用法:/remember 内容") else { memoryStore.add(content); pushLocal("已记住") }

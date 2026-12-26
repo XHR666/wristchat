@@ -115,6 +115,9 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     }
     // 进入聊天页、切回前台或单轮生成结束时补齐磁盘状态，取消空闲 3 秒轮询省电
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    LaunchedEffect(currentPage) {
+        if (currentPage != 1) quickPanel = false
+    }
     LaunchedEffect(sessionId, currentPage, sending, lifecycleOwner) {
         if (currentPage != 1 || sending) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
@@ -246,7 +249,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                     .clip(RoundedCornerShape(20.dp))
                     .background(c.surface)
                     .border(1.dp, c.border, RoundedCornerShape(20.dp))
-                    .clickable { fullscreenInput = true }
+                    .clickable { quickPanel = false; fullscreenInput = true }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

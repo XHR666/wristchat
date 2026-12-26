@@ -1446,4 +1446,101 @@ class EngineeringRulesTest {
         assertEquals(3, io.github.xhr666.wristchat.ui.screens.ScaleOptionMatch.nearestIndex(opts, 1.05f))
         assertEquals(2, io.github.xhr666.wristchat.ui.screens.ScaleOptionMatch.nearestIndex(opts, 1.00f))
     }
+
+    @Test fun `S9 局域网同步优先选择 WiFi 局域网 IP 且不被浏览器并发预连接阻塞`() {
+        // 1. 网卡优先级：必须跳过 eSIM/VPN/链路本地地址，优先选中 wlan0 局域网私有 IP
+        val ranked = io.github.xhr666.wristchat.data.SyncNetwork.rankCandidates(
+            listOf(
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("rmnet_data0", "10.12.34.56", isLinkLocal = false),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("tun0", "10.8.0.2", isLinkLocal = false),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("wlan0", "169.254.10.2", isLinkLocal = true),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("bt-pan", "192.168.44.5", isLinkLocal = false),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("wlan0", "192.168.1.23", isLinkLocal = false),
+            )
+        )
+        assertTrue("应过滤链路本地 169.254 地址", ranked.none { it.ip.startsWith("169.254.") })
+        assertTrue("应直接剔除不可从局域网访问的蜂窝网卡", ranked.none { it.iface.startsWith("rmnet") })
+        assertEquals("首选地址必须是 wlan0 局域网 IP", "192.168.1.23", ranked.first().ip)
+        assertEquals("wlan0", ranked.first().iface)
+        val cellOnly = io.github.xhr666.wristchat.data.SyncNetwork.rankCandidates(
+            listOf(
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("rmnet_data0", "10.12.34.56"),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("ccmni0", "10.20.30.40"),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("clat4", "192.0.0.4"),
+                io.github.xhr666.wristchat.data.SyncNetwork.NetCandidate("dummy0", "192.168.99.1"),
+            )
+        )
+        assertTrue("仅存在蜂窝/虚拟网卡时不能生成必超时二维码", cellOnly.isEmpty())
+
+        // 2. 真实并发 Socket 测试：同时挂起 3 条空闲预连接（旧 2 线程池会直接死锁超时），第 4 条 HTTP 请求仍须立即响应
+        val srv = io.github.xhr666.wristchat.data.SyncServer(
+            pin = "4321",
+            readConfig = { """{"model":"deepseek-flash"}""" },
+            applyConfig = { "已保存" },
+        )
+        assertTrue("SyncServer 启动应成功", srv.start())
+        val idleSockets = mutableListOf<java.net.Socket>()
+        try {
+            repeat(3) {
+                idleSockets += java.net.Socket("127.0.0.1", srv.port)
+            }
+            java.net.Socket("127.0.0.1", srv.port).use { reqSock ->
+                reqSock.soTimeout = 3000
+                reqSock.getOutputStream().write("GET /api/config?pin=4321 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                reqSock.getOutputStream().flush()
+                val resp = reqSock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                assertTrue("有 3 条空闲预连接时 API 仍须及时返回 200: $resp", resp.startsWith("HTTP/1.1 200 OK"))
+                assertTrue("响应体应含配置 JSON: $resp", resp.contains("deepseek-flash"))
+            }
+            java.net.Socket("127.0.0.1", srv.port).use { favSock ->
+                favSock.soTimeout = 3000
+                favSock.getOutputStream().write("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                favSock.getOutputStream().flush()
+                val resp = favSock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                assertTrue("favicon 应直接返回 204: $resp", resp.startsWith("HTTP/1.1 204"))
+            }
+            java.net.Socket("127.0.0.1", srv.port).use { headSock ->
+                headSock.soTimeout = 3000
+                headSock.getOutputStream().write("HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                headSock.getOutputStream().flush()
+                val resp = headSock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                assertTrue("HEAD 请求应返回 200 且仅含响应头: $resp", resp.startsWith("HTTP/1.1 200 OK") && resp.endsWith("\r\n\r\n"))
+            }
+        } finally {
+            idleSockets.forEach { runCatching { it.close() } }
+            srv.stop()
+        }
+    }
+
+    @Test fun `S10 相册无权限首次打开必须提示去授权，快捷输入支持删除`() {
+        assertTrue(
+            "未授权且无本地图片时必须展示授权引导",
+            io.github.xhr666.wristchat.ui.screens.GalleryPerm.shouldShowPrompt(granted = false, itemCount = 0),
+        )
+        assertFalse(
+            "已授权时不应展示授权引导",
+            io.github.xhr666.wristchat.ui.screens.GalleryPerm.shouldShowPrompt(granted = true, itemCount = 0),
+        )
+        assertTrue(
+            "未授权但应用目录已有图时应允许补充授权系统相册",
+            io.github.xhr666.wristchat.ui.screens.GalleryPerm.shouldShowBanner(granted = false, itemCount = 2),
+        )
+        assertEquals(
+            listOf("第一条", "第三条"),
+            io.github.xhr666.wristchat.ui.screens.QuickInputOps.removeAt(listOf("第一条", "第二条", "第三条"), 1),
+        )
+        assertEquals(
+            listOf("唯一"),
+            io.github.xhr666.wristchat.ui.screens.QuickInputOps.removeAt(listOf("唯一"), 5),
+        )
+    }
+
+    @Test fun `S11 余额刷新单飞防重入与并发保护`() {
+        val gate = io.github.xhr666.wristchat.ui.balance.RefreshGate()
+        assertTrue(gate.tryEnter())
+        assertFalse("刷新进行中禁止并发重入", gate.tryEnter())
+        gate.exit()
+        assertTrue("结束后允许再次刷新", gate.tryEnter())
+        gate.exit()
+    }
 }
