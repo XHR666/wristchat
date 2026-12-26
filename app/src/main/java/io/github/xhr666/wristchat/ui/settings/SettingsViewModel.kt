@@ -212,6 +212,23 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun importFromBytes(bytes: ByteArray, name: String): String {
+        val safeExt = if (name.endsWith(".zip", ignoreCase = true)) ".zip" else ".tmp"
+        val tmp = File(getApplication<Application>().cacheDir, "sync_import_${System.currentTimeMillis()}$safeExt")
+        return try {
+            tmp.writeBytes(bytes)
+            when (val r = io.github.xhr666.wristchat.data.ImportParser.parse(tmp, name)) {
+                is io.github.xhr666.wristchat.data.ImportParser.ParseResult.Success ->
+                    if (importSession(r.messages, r.title)) "已导入「${r.title}」(${r.messages.size} 条)" else "导入失败"
+                is io.github.xhr666.wristchat.data.ImportParser.ParseResult.Error -> r.message
+            }
+        } catch (e: Exception) {
+            "导入失败:${e.message}"
+        } finally {
+            runCatching { tmp.delete() }
+        }
+    }
+
     fun human(bytes: Long): String = when {
         bytes > 1024 * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
         bytes > 1024 -> "%.1f KB".format(bytes / 1024.0)

@@ -2,7 +2,8 @@ package io.github.xhr666.wristchat.data
 
 /**
  * 纯 Kotlin 离线图表解析与分层布局引擎：
- * - Mermaid: flowchart/graph（TD/TB/LR/RL/BT）、sequenceDiagram、stateDiagram-v2、pie
+ * - Mermaid: flowchart/graph（TD/TB/LR/RL/BT）、sequenceDiagram、stateDiagram-v2、pie、
+ *            gantt、classDiagram、erDiagram、mindmap、timeline、xychart-beta
  * - Graphviz DOT: digraph / graph、rankdir、节点标签与形状、链式边、subgraph cluster
  */
 object GraphDiagram {
@@ -32,6 +33,32 @@ object GraphDiagram {
     data class Participant(val id: String, val label: String)
     data class SeqMsg(val from: String, val to: String, val text: String, val dashed: Boolean)
 
+    data class GanttTask(
+        val section: String,
+        val label: String,
+        val id: String,
+        val startDay: Float,
+        val endDay: Float,
+        val status: String = "", // done / active / crit / milestone
+    )
+
+    data class UmlClass(
+        val name: String,
+        val stereotype: String = "",
+        val fields: List<String> = emptyList(),
+        val methods: List<String> = emptyList(),
+    )
+
+    data class UmlRelation(
+        val from: String,
+        val to: String,
+        val symbol: String, // <|--, *--, o--, -->, ..>, --
+        val label: String = "",
+        val dashed: Boolean = false,
+    )
+
+    data class MindNode(val text: String, val children: List<MindNode> = emptyList())
+
     sealed class Result {
         data class Flow(
             val nodes: List<GNode>,
@@ -51,18 +78,44 @@ object GraphDiagram {
             val title: String,
             val slices: List<Pair<String, Float>>,
         ) : Result()
+
+        data class Gantt(
+            val title: String,
+            val tasks: List<GanttTask>,
+            val baseDateLabel: String = "",
+        ) : Result()
+
+        data class ClassGraph(
+            val classes: List<UmlClass>,
+            val relations: List<UmlRelation>,
+        ) : Result()
+
+        data class Mindmap(val root: MindNode) : Result()
+
+        data class Timeline(
+            val title: String,
+            val periods: List<Pair<String, List<String>>>,
+        ) : Result()
+
+        data class Chart(val chart: PgfPlot.Chart) : Result()
     }
 
     fun parseMermaid(src: String): Result? {
-        val lines = src.lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("%%") }
-        if (lines.isEmpty()) return null
+        val rawLines = src.lines()
+            .filter { it.trim().isNotEmpty() && !it.trim().startsWith("%%") }
+        if (rawLines.isEmpty()) return null
+        val lines = rawLines.map { it.trim() }
         val head = lines.first().lowercase()
         return when {
             head.startsWith("sequencediagram") -> parseMermaidSequence(lines.drop(1))
             head.startsWith("pie") -> parseMermaidPie(lines)
             head.startsWith("statediagram") -> parseMermaidState(lines.drop(1))
+            head.startsWith("gantt") -> parseMermaidGantt(lines.drop(1))
+            head.startsWith("classdiagram") -> parseMermaidClass(lines.drop(1))
+            head.startsWith("erdiagram") -> parseMermaidEr(lines.drop(1))
+            head.startsWith("mindmap") -> parseMermaidMindmap(rawLines.drop(1))
+            head.startsWith("timeline") -> parseMermaidTimeline(lines.drop(1))
+            head.startsWith("xychart") -> parseMermaidXyChart(lines.drop(1))
             head.startsWith("flowchart") || head.startsWith("graph") -> parseMermaidFlow(lines)
             else -> null
         }
@@ -255,6 +308,302 @@ object GraphDiagram {
         if (slices.isEmpty()) return null
         return Result.Pie(title, slices)
     }
+
+    private fun parseMermaidGantt(lines: List<String>): Result.Gantt? {
+        var title = ""
+        var section = ""
+        val tasks = ArrayList<GanttTask>()
+        val endById = LinkedHashMap<String, Float>()
+        var baseEpochDay: Long? = null
+        var baseLabel = ""
+        var cursorDay = 0f
+
+        fun parseIsoDay(token: String): Long? {
+            val m = Regex("""^(\d{4})-(\d{1,2})-(\d{1,2})$""").matchEntire(token.trim()) ?: return null
+            val y = m.groupValues[1].toInt()
+            val mo = m.groupValues[2].toInt().coerceIn(1, 12)
+            val d = m.groupValues[3].toInt().coerceIn(1, 31)
+            // 简易格里高利历天数换算（离线纯算法，兼容低 API）
+            val a = (14 - mo) / 12
+            val yy = y + 4800 - a
+            val mm = mo + 12 * a - 3
+            return (d + (153 * mm + 2) / 5 + 365L * yy + yy / 4 - yy / 100 + yy / 400 - 32045)
+        }
+
+        fun parseDurationDays(token: String): Float? {
+            val m = Regex("""^(\d+(?:\.\d+)?)\s*([dwhm])$""", RegexOption.IGNORE_CASE).matchEntire(token.trim()) ?: return null
+            val v = m.groupValues[1].toFloatOrNull() ?: return null
+            return when (m.groupValues[2].lowercase()) {
+                "w" -> v * 7f
+                "h" -> (v / 24f).coerceAtLeast(0.25f)
+                "m" -> (v / 1440f).coerceAtLeast(0.15f)
+                else -> v
+            }
+        }
+
+        for (line in lines) {
+            val lower = line.lowercase()
+            if (lower.startsWith("title ")) { title = line.substring(6).trim(); continue }
+            if (lower.startsWith("section ")) { section = line.substring(8).trim(); continue }
+            if (lower.startsWith("dateformat") || lower.startsWith("axisformat") ||
+                lower.startsWith("excludes") || lower.startsWith("todaymarker") ||
+                lower.startsWith("tickinterval")
+            ) continue
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val label = line.substring(0, colon).trim()
+            val meta = line.substring(colon + 1).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if (label.isEmpty() || meta.isEmpty()) continue
+
+            var status = ""
+            var id = ""
+            var startDay: Float? = null
+            var endDay: Float? = null
+            var duration: Float? = null
+
+            for (tok in meta) {
+                val tl = tok.lowercase()
+                when {
+                    tl in setOf("done", "active", "crit", "milestone") -> {
+                        if (status.isEmpty() || tl == "milestone" || tl == "crit") status = tl
+                    }
+                    tl.startsWith("after ") -> {
+                        val depIds = tok.substring(6).trim().split(Regex("\\s+"))
+                        val maxDepEnd = depIds.mapNotNull { endById[it] }.maxOrNull()
+                        startDay = maxDepEnd ?: cursorDay
+                    }
+                    parseIsoDay(tok) != null -> {
+                        val epoch = parseIsoDay(tok)!!
+                        if (baseEpochDay == null) {
+                            baseEpochDay = epoch
+                            baseLabel = tok.trim()
+                        }
+                        val rel = (epoch - baseEpochDay!!).toFloat()
+                        if (startDay == null) startDay = rel else endDay = rel
+                    }
+                    parseDurationDays(tok) != null -> {
+                        duration = parseDurationDays(tok)
+                    }
+                    id.isEmpty() && tok.matches(Regex("""^[A-Za-z0-9_-]+$""")) -> {
+                        id = tok
+                    }
+                }
+            }
+            val s = startDay ?: cursorDay
+            val e = when {
+                status == "milestone" -> s + 0.4f
+                endDay != null && endDay > s -> endDay
+                duration != null -> s + duration.coerceAtLeast(0.3f)
+                else -> s + 1f
+            }
+            val finalId = id.ifEmpty { "t${tasks.size + 1}" }
+            endById[finalId] = e
+            cursorDay = e
+            tasks += GanttTask(section, label, finalId, s, e, status)
+        }
+        if (tasks.isEmpty()) return null
+        // 归一到 0 起点（若有早于第一条日期的任务）
+        val minStart = tasks.minOf { it.startDay }
+        val normalized = if (minStart < 0f) {
+            tasks.map { it.copy(startDay = it.startDay - minStart, endDay = it.endDay - minStart) }
+        } else tasks
+        return Result.Gantt(title, normalized, baseLabel)
+    }
+
+    private fun parseMermaidClass(lines: List<String>): Result.ClassGraph? {
+        val classMap = LinkedHashMap<String, MutableUmlClass>()
+        val relations = ArrayList<UmlRelation>()
+        var curClass: MutableUmlClass? = null
+
+        fun ensure(name: String): MutableUmlClass =
+            classMap.getOrPut(name) { MutableUmlClass(name) }
+
+        val classStartRx = Regex("""^class\s+([A-Za-z0-9_\u4E00-\u9FFF]+)(?:\s*~[^~]*~)?(?:\s*\{)?\s*$""")
+        val memberLineRx = Regex("""^([A-Za-z0-9_\u4E00-\u9FFF]+)\s*:\s*(.+)$""")
+        val relRx = Regex(
+            """^([A-Za-z0-9_\u4E00-\u9FFF]+)\s*(?:"[^"]*"\s*)?(<\|--|--\|>|<\|\.\.|\.\.\|>|\*--|--\*|o--|--o|<-->|-->|<--|\.\.>|\.\.<|--|\.\.)\s*(?:"[^"]*"\s*)?([A-Za-z0-9_\u4E00-\u9FFF]+)(?:\s*:\s*(.+))?$"""
+        )
+
+        for (line in lines) {
+            if (line == "}") { curClass = null; continue }
+            if (curClass != null) {
+                if (line.startsWith("<<") && line.endsWith(">>")) {
+                    curClass.stereotype = line
+                } else if (line.contains('(')) {
+                    curClass.methods += line
+                } else {
+                    curClass.fields += line
+                }
+                continue
+            }
+            val cm = classStartRx.matchEntire(line)
+            if (cm != null) {
+                val c = ensure(cm.groupValues[1])
+                if (line.endsWith("{")) curClass = c
+                continue
+            }
+            val rm = relRx.matchEntire(line)
+            if (rm != null) {
+                val a = rm.groupValues[1]
+                val sym = rm.groupValues[2]
+                val b = rm.groupValues[3]
+                val lbl = rm.groupValues[4].trim()
+                ensure(a); ensure(b)
+                relations += UmlRelation(a, b, sym, lbl, dashed = sym.contains(".."))
+                continue
+            }
+            val mm = memberLineRx.matchEntire(line)
+            if (mm != null) {
+                val c = ensure(mm.groupValues[1])
+                val m = mm.groupValues[2].trim()
+                if (m.startsWith("<<") && m.endsWith(">>")) c.stereotype = m
+                else if (m.contains('(')) c.methods += m
+                else c.fields += m
+            }
+        }
+        if (classMap.isEmpty()) return null
+        return Result.ClassGraph(
+            classes = classMap.values.map { UmlClass(it.name, it.stereotype, it.fields, it.methods) },
+            relations = relations,
+        )
+    }
+
+    private fun parseMermaidEr(lines: List<String>): Result.ClassGraph? {
+        val entityMap = LinkedHashMap<String, MutableUmlClass>()
+        val relations = ArrayList<UmlRelation>()
+        var curEntity: MutableUmlClass? = null
+
+        fun ensure(name: String): MutableUmlClass =
+            entityMap.getOrPut(name) { MutableUmlClass(name) }
+
+        val entStartRx = Regex("""^([A-Za-z0-9_\u4E00-\u9FFF-]+)\s*\{$""")
+        val relRx = Regex("""^([A-Za-z0-9_\u4E00-\u9FFF-]+)\s+([|}o]{1,2}(?:--|\.\.)[|{o]{1,2})\s+([A-Za-z0-9_\u4E00-\u9FFF-]+)\s*:\s*(.+)$""")
+
+        for (line in lines) {
+            if (line == "}") { curEntity = null; continue }
+            if (curEntity != null) {
+                curEntity.fields += line.replace(Regex("""\s+"[^"]*"$"""), "").trim()
+                continue
+            }
+            val em = entStartRx.matchEntire(line)
+            if (em != null) {
+                curEntity = ensure(em.groupValues[1])
+                continue
+            }
+            val rm = relRx.matchEntire(line)
+            if (rm != null) {
+                val a = rm.groupValues[1]
+                val sym = rm.groupValues[2]
+                val b = rm.groupValues[3]
+                val lbl = rm.groupValues[4].trim().trim('"')
+                ensure(a); ensure(b)
+                relations += UmlRelation(a, b, sym, lbl, dashed = sym.contains(".."))
+            }
+        }
+        if (entityMap.isEmpty()) return null
+        return Result.ClassGraph(
+            classes = entityMap.values.map { UmlClass(it.name, "«Entity»", it.fields, emptyList()) },
+            relations = relations,
+        )
+    }
+
+    private fun parseMermaidMindmap(rawLines: List<String>): Result.Mindmap? {
+        data class TempNode(val indent: Int, val text: String, val children: MutableList<TempNode> = mutableListOf())
+        fun cleanMindText(raw: String): String {
+            var s = raw.trim()
+            if (s.startsWith("root")) s = s.removePrefix("root").trim()
+            for ((l, r) in listOf("((" to "))", "([" to "])", "[" to "]", "(" to ")", "{{" to "}}")) {
+                if (s.startsWith(l) && s.endsWith(r) && s.length > l.length + r.length) {
+                    s = s.substring(l.length, s.length - r.length).trim()
+                    break
+                }
+            }
+            return s.trim('"')
+        }
+        val stack = ArrayDeque<TempNode>()
+        var root: TempNode? = null
+        for (raw in rawLines) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("::icon") || trimmed.startsWith(":::")) continue
+            val indent = raw.takeWhile { it == ' ' || it == '\t' }.fold(0) { acc, ch -> acc + if (ch == '\t') 4 else 1 }
+            val txt = cleanMindText(trimmed)
+            if (txt.isEmpty()) continue
+            val node = TempNode(indent, txt)
+            if (root == null) {
+                root = node
+                stack.addLast(node)
+            } else {
+                while (stack.size > 1 && stack.last().indent >= indent) stack.removeLast()
+                stack.last().children += node
+                stack.addLast(node)
+            }
+        }
+        fun freeze(t: TempNode): MindNode = MindNode(t.text, t.children.map { freeze(it) })
+        return root?.let { Result.Mindmap(freeze(it)) }
+    }
+
+    private fun parseMermaidTimeline(lines: List<String>): Result.Timeline? {
+        var title = ""
+        val periods = ArrayList<Pair<String, MutableList<String>>>()
+        for (line in lines) {
+            val lower = line.lowercase()
+            if (lower.startsWith("title ")) { title = line.substring(6).trim(); continue }
+            if (lower.startsWith("section ")) continue
+            val parts = line.split(':').map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty()) continue
+            if (line.startsWith(":") && periods.isNotEmpty()) {
+                periods.last().second.addAll(parts)
+            } else if (parts.size >= 2) {
+                periods += parts[0] to parts.drop(1).toMutableList()
+            } else {
+                periods += parts[0] to mutableListOf()
+            }
+        }
+        if (periods.isEmpty()) return null
+        return Result.Timeline(title, periods.map { it.first to it.second.toList() })
+    }
+
+    private fun parseMermaidXyChart(lines: List<String>): Result.Chart? {
+        var title = ""
+        var xlabel = ""
+        var ylabel = ""
+        var xLabels = emptyList<String>()
+        val series = ArrayList<PgfPlot.PlotSeries>()
+        for (line in lines) {
+            val lower = line.lowercase()
+            when {
+                lower.startsWith("title ") -> title = line.substring(6).trim().trim('"')
+                lower.startsWith("x-axis") -> {
+                    val br = Regex("""\[([^\]]+)\]""").find(line)
+                    if (br != null) {
+                        xLabels = br.groupValues[1].split(',').map { it.trim().trim('"', '\'') }.filter { it.isNotEmpty() }
+                    }
+                    Regex("""x-axis\s+"([^"]+)"""").find(line)?.let { xlabel = it.groupValues[1] }
+                }
+                lower.startsWith("y-axis") -> {
+                    Regex("""y-axis\s+"([^"]+)"""").find(line)?.let { ylabel = it.groupValues[1] }
+                }
+                lower.startsWith("bar ") || lower.startsWith("line ") -> {
+                    val isBar = lower.startsWith("bar ")
+                    val br = Regex("""\[([^\]]+)\]""").find(line) ?: continue
+                    val nums = br.groupValues[1].split(',').mapNotNull { it.trim().toFloatOrNull() }
+                    if (nums.isNotEmpty()) {
+                        val pts = nums.mapIndexed { idx, v -> idx.toFloat() to v }
+                        series += PgfPlot.PlotSeries(pts, if (isBar) PgfPlot.PlotStyle.BAR else PgfPlot.PlotStyle.LINE, smooth = !isBar && nums.size >= 8)
+                    }
+                }
+            }
+        }
+        if (series.isEmpty()) return null
+        return Result.Chart(PgfPlot.Chart(series, title, xlabel, ylabel, grid = true, xLabels = xLabels))
+    }
+
+    private class MutableUmlClass(
+        val name: String,
+        var stereotype: String = "",
+        val fields: MutableList<String> = mutableListOf(),
+        val methods: MutableList<String> = mutableListOf(),
+    )
 
     fun parseDot(src: String): Result.Flow? {
         val cleaned = src

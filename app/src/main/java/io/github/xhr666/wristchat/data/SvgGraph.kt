@@ -15,11 +15,29 @@ object SvgGraph {
         val strokeCurrent: Boolean = false,
         val strokeWidth: Float = 2f,
         val opacity: Float = 1f,
+        val dashed: Boolean = false,
+        val markerEnd: Boolean = false,
     )
 
-    data class Transform(val tx: Float = 0f, val ty: Float = 0f, val sx: Float = 1f, val sy: Float = 1f) {
+    data class Transform(
+        val tx: Float = 0f,
+        val ty: Float = 0f,
+        val sx: Float = 1f,
+        val sy: Float = 1f,
+        val rotDeg: Float = 0f,
+        val rotCx: Float = 0f,
+        val rotCy: Float = 0f,
+    ) {
         fun combine(other: Transform): Transform =
-            Transform(tx + other.tx * sx, ty + other.ty * sy, sx * other.sx, sy * other.sy)
+            Transform(
+                tx = tx + other.tx * sx,
+                ty = ty + other.ty * sy,
+                sx = sx * other.sx,
+                sy = sy * other.sy,
+                rotDeg = if (other.rotDeg != 0f) other.rotDeg else rotDeg,
+                rotCx = if (other.rotDeg != 0f) other.rotCx else rotCx,
+                rotCy = if (other.rotDeg != 0f) other.rotCy else rotCy,
+            )
         fun x(v: Float): Float = tx + v * sx
         fun y(v: Float): Float = ty + v * sy
     }
@@ -84,6 +102,8 @@ object SvgGraph {
         styleStack.addLast(PaintStyle())
         tfStack.addLast(Transform())
 
+        val skipTags = setOf("defs", "clippath", "mask", "marker", "symbol", "style", "title", "desc")
+        var skipDepth = 0
         val matches = tagRegex.findAll(xml).toList()
         var idx = 0
         while (idx < matches.size) {
@@ -94,10 +114,21 @@ object SvgGraph {
             val selfClose = m.groupValues[4] == "/"
 
             if (closing) {
-                if (tag == "g" && styleStack.size > 1) {
+                if (tag in skipTags && skipDepth > 0) {
+                    skipDepth--
+                } else if (skipDepth == 0 && tag == "g" && styleStack.size > 1) {
                     styleStack.removeLast()
                     tfStack.removeLast()
                 }
+                idx++
+                continue
+            }
+            if (tag in skipTags) {
+                if (!selfClose) skipDepth++
+                idx++
+                continue
+            }
+            if (skipDepth > 0) {
                 idx++
                 continue
             }
@@ -234,7 +265,9 @@ object SvgGraph {
         }
         val sw = numAttr(attrs["stroke-width"]) ?: parent.strokeWidth
         val op = numAttr(attrs["opacity"])?.coerceIn(0f, 1f)?.let { parent.opacity * it } ?: parent.opacity
-        return PaintStyle(fill, fillCurrent, stroke, strokeCurrent, sw, op)
+        val dashed = attrs["stroke-dasharray"]?.let { it.isNotBlank() && !it.equals("none", true) } ?: parent.dashed
+        val markerEnd = attrs["marker-end"]?.isNotBlank() == true
+        return PaintStyle(fill, fillCurrent, stroke, strokeCurrent, sw, op, dashed, markerEnd)
     }
 
     private fun parseTransform(raw: String?): Transform {
@@ -249,6 +282,12 @@ object SvgGraph {
             val sx = m.groupValues[1].toFloatOrNull() ?: 1f
             val sy = m.groupValues[2].toFloatOrNull() ?: sx
             tf = tf.combine(Transform(sx = sx, sy = sy))
+        }
+        Regex("""rotate\(\s*([+-]?\d+(?:\.\d+)?)(?:[\s,]+([+-]?\d+(?:\.\d+)?)[\s,]+([+-]?\d+(?:\.\d+)?))?\s*\)""").find(raw)?.let { m ->
+            val deg = m.groupValues[1].toFloatOrNull() ?: 0f
+            val cx = m.groupValues[2].toFloatOrNull() ?: 0f
+            val cy = m.groupValues[3].toFloatOrNull() ?: 0f
+            tf = tf.copy(rotDeg = deg, rotCx = cx, rotCy = cy)
         }
         return tf
     }

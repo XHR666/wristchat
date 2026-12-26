@@ -102,7 +102,7 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
         val svc = SyncServer(
             pin = s.syncPin,
-            readConfig = { configJson(settings) },
+            readConfig = { configJson(settings, vm) },
             applyConfig = { body -> applyConfigJson(settings, vm, body) },
             readLog = { name ->
                 when (name) {
@@ -236,13 +236,23 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
     }
 }
 
-private fun configJson(s: SettingsStore): String = org.json.JSONObject().apply {
+private fun configJson(s: SettingsStore, vm: SettingsViewModel): String = org.json.JSONObject().apply {
     put("temperature", s.temperature); put("topP", s.topP)
     put("maxTokens", s.maxTokens); put("thinking", s.thinkingEnabled)
     put("effort", s.reasoningEffort); put("model", s.model)
     put("provider", s.providerId); put("baseUrl", s.baseUrl); put("apiPath", s.apiPath)
     put("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
     put("quickInputs", org.json.JSONArray(s.getQuickInputs()))
+    val skillArr = org.json.JSONArray()
+    vm.skillStore.scan().forEach { sk ->
+        skillArr.put(org.json.JSONObject().apply {
+            put("fileName", sk.fileName)
+            put("name", sk.name)
+            put("description", sk.description)
+            put("enabled", sk.enabled)
+        })
+    }
+    put("skills", skillArr)
 }.toString()
 
 private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: String): String {
@@ -260,15 +270,78 @@ private fun applyConfigJson(s: SettingsStore, vm: SettingsViewModel, body: Strin
         val syncedPrompt = o.optString("customPrompt", s.systemPrompt.ifBlank { s.customPrompt })
         s.systemPrompt = syncedPrompt
         s.customPrompt = ""
-        o.optJSONArray("quickInputs")?.let { arr -> s.setQuickInputs((0 until arr.length()).map { arr.optString(it) }) }
+        o.optJSONArray("quickInputs")?.let { arr ->
+            s.setQuickInputs((0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotEmpty() })
+        }
         o.optString("apiKey").takeIf { it.isNotBlank() }?.let { s.apiKey = it }
+
+        val notes = mutableListOf<String>()
+        // 1. 删除/切换已有技能
+        o.optJSONArray("deleteSkills")?.let { delArr ->
+            for (i in 0 until delArr.length()) {
+                val fn = delArr.optString(i).trim()
+                if (fn.isNotEmpty()) vm.deleteSkill(fn)
+            }
+            if (delArr.length() > 0) notes += "已删 ${delArr.length()} 个技能"
+        }
+        o.optJSONArray("skillStates")?.let { stArr ->
+            for (i in 0 until stArr.length()) {
+                val item = stArr.optJSONObject(i) ?: continue
+                val fn = item.optString("fileName").trim()
+                if (fn.isNotEmpty()) vm.setSkillEnabled(fn, item.optBoolean("enabled", false))
+            }
+        }
+        // 2. 批量文件上传导入技能（支持 .md / .txt 与 .zip 技能包）
+        var uploadedSkills = 0
+        o.optJSONArray("skillFiles")?.let { sfArr ->
+            for (i in 0 until sfArr.length()) {
+                val item = sfArr.optJSONObject(i) ?: continue
+                val name = item.optString("name").ifBlank { "skill_${i + 1}.md" }
+                val zipB64 = item.optString("zipBase64")
+                if (zipB64.isNotBlank()) {
+                    val bytes = android.util.Base64.decode(zipB64, android.util.Base64.DEFAULT)
+                    java.util.zip.ZipInputStream(bytes.inputStream()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            val en = entry.name.substringAfterLast('/')
+                            if (!entry.isDirectory && (en.endsWith(".md", true) || en.endsWith(".txt", true))) {
+                                val text = zis.readBytes().toString(Charsets.UTF_8)
+                                if (text.isNotBlank()) {
+                                    vm.importSkill(en, text)
+                                    uploadedSkills++
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                } else {
+                    val content = item.optString("content")
+                    if (content.isNotBlank()) {
+                        vm.importSkill(name, content)
+                        uploadedSkills++
+                    }
+                }
+            }
+        }
+        // 兼容手动粘贴单个技能
         o.optString("skillContent").takeIf { it.isNotBlank() }?.let { c ->
-            SkillStore(vm.appContext).importFile(o.optString("skillName").ifBlank { "web_import.md" }, c)
+            vm.importSkill(o.optString("skillName").ifBlank { "web_import.md" }, c)
+            uploadedSkills++
         }
-        o.optString("chatImport").takeIf { it.isNotBlank() }?.let { c ->
-            val r = vm.importFromText(c, "web_chat.json")
-            return if (r.startsWith("已导入")) "已保存;$r" else "已保存(聊天导入失败:$r)"
+        if (uploadedSkills > 0) notes += "已导入 $uploadedSkills 个技能"
+
+        // 3. 聊天记录导入（支持本地选择 .zip 二进制包与 .json/.txt 文本）
+        val chatZipB64 = o.optString("chatImportZipBase64")
+        val chatName = o.optString("chatImportName").ifBlank { "web_chat.json" }
+        if (chatZipB64.isNotBlank()) {
+            val bytes = android.util.Base64.decode(chatZipB64, android.util.Base64.DEFAULT)
+            notes += vm.importFromBytes(bytes, chatName)
+        } else {
+            o.optString("chatImport").takeIf { it.isNotBlank() }?.let { c ->
+                notes += vm.importFromText(c, chatName)
+            }
         }
-        "已保存"
+        if (notes.isEmpty()) "已保存" else "已保存；" + notes.joinToString("；")
     } catch (e: Exception) { "保存失败:${e.message}" }
 }

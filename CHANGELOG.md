@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## 2026-12-26 · v0.8.34(授权发布)
+- 版本:versionCode 74 / versionName 0.8.34
+- TikZ 与 TikZ-cd 渲染重构：`TikzSketch` 改用顺序路径状态机修复绝对坐标后 `++(dx,dy)` 游标漂移，新增 `\begin{scope}` 嵌套平移/缩放、正交拐角 `|-`/`-|`、正交投影 `(A |- B)`/`(A -| B)`、`to[out,in]`/`bend`、多段链式 `.. controls ..` 贝塞尔与 `plot[smooth]` 样条曲线，改用平衡花括号提取 `\node` 与路径内嵌 `node[midway, above/below/left/right, rotate, draw, circle]`（保留 `$E_{a1}$` → `Eₐ₁`、`ZnSO_4(aq)` → `ZnSO₄(aq)`），并按文字实测宽高动态扩展四边留白防裁切；修复 `LatexBodies.normalize` 误折 `\\[2em]`、`schemes()` 误删 `tikzcd` 内 `\arrow` 及 `replaceCe`/`replacePu` 遇 `\\` 误切数学状态的问题，清理 `\vspace`/`\hspace` 等纯排版命令，`TikzCd` 新增 `from=r-c, to=r-c` 与按列自适应宽度绘制
+- 新增离线图表格式与 SVG 增强：新增 PGFPlots 3D 曲面/网格（`\addplot3`，支持双变量表达式、`view={az}{el}` 投影与深度排序高度伪彩）；扩展 Mermaid 支持 `gantt`（甘特图）、`classDiagram`（UML 类图）、`erDiagram`（ER 图）、`mindmap`（思维导图）、`timeline`（时间线）与 `xychart-beta`；SVG 跳过 `<defs>`/`<clipPath>`/`<mask>`/`<marker>` 模板图形并新增虚线、旋转变换与 `marker-end` 箭头
+- 消除消息交界处滚动条抖动：新增 `RimScroll.fromKnownSizes`，`SmallScrollIndicator` 按条目稳定 key 缓存实测像素高度，解决跨短/长消息交界与 `contentPadding` 重叠区滑块跳变回弹问题
+- 手机同步界面与文件上传升级：重设计分标签卡片式移动页面（快捷输入 / 技能与导入 / 对话与服务 / 运行日志 + 固定底部保存栏）；快捷输入拆为独立卡片支持单独编辑、排序、删除与新增；技能（多选 `.md`/`.txt`/`.zip`）与聊天记录（`.zip`/`.json`/`.txt`）支持直接调用手机系统文件管理器上传，并支持手机端查看、启停与删除已安装技能，HTTP 请求体上限提升至 8 MB
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 105 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.33 为 100 / 0 / 0；隔离副本 5 组变异自证 M23–M27 期望红集 == 实际红集）
+- 未验:真机（手表端 TikZ / 3D 曲面 / Mermaid 新增图表渲染、滚动条手感与手机端文件上传界面）
+
 ## 2026-12-26 · v0.8.33(授权发布)
 - 版本:versionCode 73 / versionName 0.8.33
 - 局域网手机同步超时修复：新增 `SyncNetwork` 局域网选址（优先 `ConnectivityManager` WiFi/以太网私有 IPv4，直接剔除 `rmnet*`/`ccmni*`/`pdp*`/`wwan*`/`seth_lte*`/`clat*`/`v4-*`/`dummy*` 等蜂窝与虚拟网卡及链路本地地址）；`SyncServer` 显式绑定 `0.0.0.0` 并将固定 2 线程池改为带 24 并发信号量的按需线程池（`soTimeout = 6s`、`tcpNoDelay = true`、缓冲读取与请求头长度上限、`/favicon.ico` 直接回 `204`、支持 `HEAD`），消除手机浏览器并发预连接阻塞超时；`SyncOverlay` 停留期间保持亮屏、主动申请 `TRANSPORT_WIFI` 网络并持有低延迟 `WifiLock`（退出即释放），服务启动与二维码生成移出主线程，增加网卡/多 IP 切换、刷新按钮、二维码白边留白与实时连接计数

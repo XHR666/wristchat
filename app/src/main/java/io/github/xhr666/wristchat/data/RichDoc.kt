@@ -145,6 +145,8 @@ object RichDoc {
         val t = body.trimStart()
         return t.startsWith("\\chemfig") ||
             t.startsWith("\\begin{tikzpicture}") ||
+            t.startsWith("\\begin{tikzcd}") ||
+            t.startsWith("\\begin{circuitikz}") ||
             t.startsWith("\\begin{axis}") ||
             t.startsWith("\\begin{array}") ||
             t.startsWith("\\begin{tabular") ||
@@ -483,7 +485,7 @@ object RichDoc {
             l == "tikzcd" || l == "tikz-cd" -> DiagramKind.TIKZ_CD
             l == "circuitikz" -> DiagramKind.CIRCUIT
             l == "python" || l == "py" -> if (PythonPlot.parse(inner) != null) DiagramKind.PYTHON_PLOT else null
-            l.isEmpty() && Regex("""^(?:flowchart|graph\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram|pie\b)""", RegexOption.IGNORE_CASE).containsMatchIn(inner.trimStart()) -> DiagramKind.MERMAID
+            l.isEmpty() && Regex("""^(?:flowchart|graph\s+(?:TD|TB|LR|RL|BT)|sequenceDiagram|stateDiagram|pie\b|gantt\b|classDiagram|erDiagram|mindmap\b|timeline\b|xychart-beta\b)""", RegexOption.IGNORE_CASE).containsMatchIn(inner.trimStart()) -> DiagramKind.MERMAID
             l.isEmpty() && Regex("""^(?:strict\s+)?(?:di)?graph\s+\S*\s*\{""", RegexOption.IGNORE_CASE).containsMatchIn(inner.trimStart()) -> DiagramKind.DOT
             else -> null
         }

@@ -128,20 +128,25 @@ object RichText {
                 ?: CircuitDiagram.parse(body)?.let { DiagramCanvas.renderCircuit(it, color) }
                 ?: LatexBodies.boxText(body)?.let { textBox(it, color) }
                 ?: run {
-                    val sketch = TikzSketch.parse(body)
-                    val chart = PgfPlot.chart(body)
-                    if (chart != null && sketch?.any { it is TikzSketch.Op.Label } != true) {
-                        DiagramCanvas.renderChart(chart, color, viewport)
-                    } else if (sketch != null) {
-                        DiagramCanvas.renderTikz(sketch, color)
+                    val surf3d = PgfPlot.surface3D(body)
+                    if (surf3d != null) {
+                        DiagramCanvas.renderSurface3D(surf3d, color, viewport)
                     } else {
-                        val drawable = formula(ctx, body, color, paintPx)
-                        if (drawable != null) {
-                            raster(drawable)
+                        val sketch = TikzSketch.parse(body)
+                        val chart = PgfPlot.chart(body)
+                        if (chart != null && sketch?.any { it is TikzSketch.Op.Label } != true) {
+                            DiagramCanvas.renderChart(chart, color, viewport)
+                        } else if (sketch != null) {
+                            DiagramCanvas.renderTikz(sketch, color)
                         } else {
-                            val inner = LatexBodies.unwrapBox(body)
-                            val boxed = if (inner != null) formula(ctx, inner, color, paintPx) else null
-                            if (boxed != null) frame(raster(boxed), color) else null
+                            val drawable = formula(ctx, body, color, paintPx)
+                            if (drawable != null) {
+                                raster(drawable)
+                            } else {
+                                val inner = LatexBodies.unwrapBox(body)
+                                val boxed = if (inner != null) formula(ctx, inner, color, paintPx) else null
+                                if (boxed != null) frame(raster(boxed), color) else null
+                            }
                         }
                     }
                 }

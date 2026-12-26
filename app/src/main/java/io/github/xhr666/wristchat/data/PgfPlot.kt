@@ -42,6 +42,19 @@ object PgfPlot {
         val xLabels: List<String> = emptyList(),
     )
 
+    data class Surface3D(
+        val gridX: List<Float>,
+        val gridY: List<Float>,
+        val gridZ: List<List<Float>>, // [iy][ix]
+        val azDeg: Float = 45f,
+        val elDeg: Float = 30f,
+        val title: String = "",
+        val xlabel: String = "x",
+        val ylabel: String = "y",
+        val zlabel: String = "z",
+        val wireframeOnly: Boolean = false,
+    )
+
     private val colors = listOf("red", "blue", "green", "orange", "purple", "teal", "cyan", "magenta", "gray")
 
     fun series(src: String): Series? {
@@ -65,7 +78,7 @@ object PgfPlot {
         val legendList = extractLegendEntries(text)
 
         val plots = ArrayList<PlotSeries>()
-        val addPlotRegex = Regex("""\\addplot\+?\s*(\[[^\]]*\])?\s*([^;]+);""")
+        val addPlotRegex = Regex("""\\addplot(?!3)\+?\s*(\[[^\]]*\])?\s*([^;]+);""")
         val matches = addPlotRegex.findAll(text).toList()
         if (matches.isEmpty()) {
             // 兼容没有分号结尾的单段 addplot
@@ -114,7 +127,66 @@ object PgfPlot {
         return Chart(plots, title, xlabel, ylabel, grid, symbolic)
     }
 
+    /** 解析 pgfplots 3D 曲面/网格 `\addplot3[surf/mesh, domain=..., y domain=...] {f(x,y)};`。 */
+    fun surface3D(src: String): Surface3D? {
+        if (!src.contains("\\addplot3")) return null
+        val text = stripUnits(src)
+        val axisOpts = extractAxisOptions(text)
+        val m = Regex("""\\addplot3\+?\s*(\[[^\]]*\])?\s*([\s\S]*?);""").find(text) ?: return null
+        val opt = m.groupValues[1]
+        val body = m.groupValues[2].trim()
+        val braceIdx = body.indexOf('{')
+        val exprStr = if (braceIdx >= 0) LatexBodies.readBrace(body, braceIdx)?.first?.trim() else null
+        if (exprStr.isNullOrBlank()) return null
+        val fn = Eval.compile2D(exprStr) ?: return null
+
+        val allOpts = "$axisOpts,$opt"
+        val xDom = extractDomain(opt) ?: extractDomain(axisOpts) ?: (-2f to 2f)
+        val yDom = extractNamedDomain(opt, "y\\s+domain") ?: extractNamedDomain(axisOpts, "y\\s+domain") ?: xDom
+        val samplesRaw = Regex("""\bsamples\s*=\s*(\d+)""").find(allOpts)?.groupValues?.get(1)?.toIntOrNull() ?: 16
+        val n = samplesRaw.coerceIn(7, 20)
+
+        var az = 45f
+        var el = 30f
+        Regex("""view\s*=\s*\{([+-]?\d+(?:\.\d+)?)\}\s*\{([+-]?\d+(?:\.\d+)?)\}""").find(allOpts)?.let { vm ->
+            az = vm.groupValues[1].toFloatOrNull() ?: az
+            el = vm.groupValues[2].toFloatOrNull() ?: el
+        }
+        val xs = List(n) { ix -> xDom.first + (xDom.second - xDom.first) * ix / (n - 1) }
+        val ys = List(n) { iy -> yDom.first + (yDom.second - yDom.first) * iy / (n - 1) }
+        val gridZ = ArrayList<List<Float>>(n)
+        for (y in ys) {
+            val row = ArrayList<Float>(n)
+            for (x in xs) {
+                val z = fn(x, y)
+                if (!z.isFinite()) return null
+                row += z
+            }
+            gridZ += row
+        }
+        val wireOnly = Regex("""\bmesh\b""").containsMatchIn(opt.lowercase()) && !Regex("""\bsurf\b""").containsMatchIn(opt.lowercase())
+        return Surface3D(
+            gridX = xs,
+            gridY = ys,
+            gridZ = gridZ,
+            azDeg = az,
+            elDeg = el,
+            title = axisLabel(text, "title"),
+            xlabel = axisLabel(text, "xlabel").ifEmpty { "x" },
+            ylabel = axisLabel(text, "ylabel").ifEmpty { "y" },
+            zlabel = axisLabel(text, "zlabel").ifEmpty { "z" },
+            wireframeOnly = wireOnly,
+        )
+    }
+
     internal fun compileExpr(expr: String): ((Float) -> Float)? = Eval.compile(expr)
+
+    private fun extractNamedDomain(src: String, keyRegex: String): Pair<Float, Float>? {
+        val domain = Regex("""$keyRegex\s*=\s*([+-]?\d+(?:\.\d+)?)\s*:\s*([+-]?\d+(?:\.\d+)?)""").find(src) ?: return null
+        val a = domain.groupValues[1].toFloatOrNull() ?: return null
+        val b = domain.groupValues[2].toFloatOrNull() ?: return null
+        return if (a < b) a to b else null
+    }
 
     private fun extractAxisOptions(src: String): String {
         val m = Regex("""\\begin\{axis\}\s*\[([\s\S]*?)\]""").find(src)
@@ -123,9 +195,9 @@ object PgfPlot {
 
     private fun axisLabel(src: String, name: String): String {
         val mBrace = Regex("""\b$name\s*=\s*\{([^{}]*)\}""").find(src)
-        if (mBrace != null) return mBrace.groupValues[1].replace(Regex("""\\[a-zA-Z]+"""), "").trim()
+        if (mBrace != null) return mBrace.groupValues[1].replace("$", "").replace(Regex("""\\[a-zA-Z]+"""), "").trim()
         val mPlain = Regex("""\b$name\s*=\s*([^,\]\n]+)""").find(src)
-        return mPlain?.groupValues?.get(1)?.replace(Regex("""\\[a-zA-Z]+"""), "")?.trim() ?: ""
+        return mPlain?.groupValues?.get(1)?.replace("$", "")?.replace(Regex("""\\[a-zA-Z]+"""), "")?.trim() ?: ""
     }
 
     private fun extractListOpt(opts: String, keyRegex: String): List<String> {
@@ -220,6 +292,11 @@ object PgfPlot {
 
     private object Eval {
         fun compile(src: String): ((Float) -> Float)? {
+            val f2 = compile2D(src) ?: return null
+            return { x -> f2(x, 0f) }
+        }
+
+        fun compile2D(src: String): ((Float, Float) -> Float)? {
             val cleaned = src.replace("**", "^").replace("np.", "").replace("math.", "")
             val p = Parser(cleaned)
             val fn = p.expr() ?: return null
@@ -233,53 +310,53 @@ object PgfPlot {
             fun skip() { while (i < s.length && s[i].isWhitespace()) i++ }
             fun peek(): Char? = if (i < s.length) s[i] else null
 
-            fun expr(): ((Float) -> Float)? {
+            fun expr(): ((Float, Float) -> Float)? {
                 var left = term() ?: return null
                 while (true) {
                     skip()
                     when (peek()) {
-                        '+' -> { i++; val r = term() ?: return null; val l = left; left = { x -> l(x) + r(x) } }
-                        '-' -> { i++; val r = term() ?: return null; val l = left; left = { x -> l(x) - r(x) } }
+                        '+' -> { i++; val r = term() ?: return null; val l = left; left = { x, y -> l(x, y) + r(x, y) } }
+                        '-' -> { i++; val r = term() ?: return null; val l = left; left = { x, y -> l(x, y) - r(x, y) } }
                         else -> return left
                     }
                 }
             }
 
-            fun term(): ((Float) -> Float)? {
+            fun term(): ((Float, Float) -> Float)? {
                 var left = power() ?: return null
                 while (true) {
                     skip()
-                    when (val ch = peek()) {
-                        '*' -> { i++; val r = power() ?: return null; val l = left; left = { x -> l(x) * r(x) } }
-                        '/' -> { i++; val r = power() ?: return null; val l = left; left = { x -> l(x) / r(x) } }
-                        // 隐式乘法：如 2x、3sin(x)、2(x+1)
+                    when (peek()) {
+                        '*' -> { i++; val r = power() ?: return null; val l = left; left = { x, y -> l(x, y) * r(x, y) } }
+                        '/' -> { i++; val r = power() ?: return null; val l = left; left = { x, y -> l(x, y) / r(x, y) } }
+                        // 隐式乘法：如 2x、3sin(x)、2(x+1)、xy
                         '(', in 'a'..'z', in 'A'..'Z' -> {
                             val r = power() ?: return null
                             val l = left
-                            left = { x -> l(x) * r(x) }
+                            left = { x, y -> l(x, y) * r(x, y) }
                         }
                         else -> return left
                     }
                 }
             }
 
-            fun power(): ((Float) -> Float)? {
+            fun power(): ((Float, Float) -> Float)? {
                 val base = unary() ?: return null
                 skip()
                 if (peek() != '^') return base
                 i++
                 val exp = power() ?: return null
-                return { x -> base(x).toDouble().pow(exp(x).toDouble()).toFloat() }
+                return { x, y -> base(x, y).toDouble().pow(exp(x, y).toDouble()).toFloat() }
             }
 
-            fun unary(): ((Float) -> Float)? {
+            fun unary(): ((Float, Float) -> Float)? {
                 skip()
                 if (peek() == '+') { i++; return unary() }
-                if (peek() == '-') { i++; val u = unary() ?: return null; return { x -> -u(x) } }
+                if (peek() == '-') { i++; val u = unary() ?: return null; return { x, y -> -u(x, y) } }
                 return primary()
             }
 
-            fun primary(): ((Float) -> Float)? {
+            fun primary(): ((Float, Float) -> Float)? {
                 skip()
                 val c = peek() ?: return null
                 if (c == '(') {
@@ -294,22 +371,34 @@ object PgfPlot {
                     val start = i
                     while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
                     val n = s.substring(start, i).toFloatOrNull() ?: return null
-                    return { n }
+                    return { _, _ -> n }
                 }
                 if (c.isLetter()) {
                     val start = i
                     while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_')) i++
                     val name = s.substring(start, i)
                     when (name) {
-                        "x", "t" -> return { x -> x }
-                        "pi", "PI" -> return { PI.toFloat() }
-                        "e", "E" -> return { kotlin.math.E.toFloat() }
+                        "x", "t" -> return { x, _ -> x }
+                        "y" -> return { _, y -> y }
+                        "pi", "PI" -> return { _, _ -> PI.toFloat() }
+                        "e", "E" -> return { _, _ -> kotlin.math.E.toFloat() }
                     }
                     skip()
                     if (peek() != '(') return null
                     i++
                     val arg = expr() ?: return null
                     skip()
+                    if (peek() == ',') {
+                        i++
+                        val arg2 = expr() ?: return null
+                        skip()
+                        if (peek() != ')') return null
+                        i++
+                        if (name == "pow") {
+                            return { x, y -> arg(x, y).toDouble().pow(arg2(x, y).toDouble()).toFloat() }
+                        }
+                        return null
+                    }
                     if (peek() != ')') return null
                     i++
                     val f: (Float) -> Float = when (name) {
@@ -325,7 +414,7 @@ object PgfPlot {
                         "rad" -> { z -> (z * PI / 180.0).toFloat() }
                         else -> return null
                     }
-                    return { x -> f(arg(x)) }
+                    return { x, y -> f(arg(x, y)) }
                 }
                 return null
             }

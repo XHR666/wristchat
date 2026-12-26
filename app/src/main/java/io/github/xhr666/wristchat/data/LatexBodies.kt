@@ -44,7 +44,10 @@ object LatexBodies {
      * 模型有时把命令写成两个反斜杠。偶数个、并且后面是字母或括号时，对半收成命令。
      * 换行 `\\` 后面不是字母，必须留着，否则矩阵和 align 会画失败。
      */
+    private val rowBreakSpacingRx = Regex("""^\[[+-]?\d+(?:\.\d+)?\s*(?:em|ex|pt|px|cm|mm|in|bp|pc|dd|cc|sp)\]""")
+
     fun normalize(src: String): String {
+        val hasDoubleCloseParen = src.contains("\\\\)")
         val sb = StringBuilder(src.length)
         var i = 0
         while (i < src.length) {
@@ -53,7 +56,13 @@ object LatexBodies {
                 while (j < src.length && src[j] == '\\') j++
                 val count = j - i
                 val next = src.getOrNull(j)
-                val command = next != null && (next.isLetter() || next == '[' || next == ']' || next == '(' || next == ')')
+                val isRowBreakBracket = count == 2 && next == '[' &&
+                    rowBreakSpacingRx.containsMatchIn(src.substring(j, (j + 24).coerceAtMost(src.length)))
+                val isPlainParenAfterBreak = count == 2 && next == '(' && !hasDoubleCloseParen
+                val command = next != null &&
+                    !isRowBreakBracket &&
+                    !isPlainParenAfterBreak &&
+                    (next.isLetter() || next == '[' || next == ']' || next == '(' || next == ')')
                 if (command && count >= 2 && count % 2 == 0) repeat(count / 2) { sb.append('\\') }
                 else repeat(count) { sb.append('\\') }
                 i = j
@@ -171,14 +180,23 @@ object LatexBodies {
     }
 
     private fun schemes(src: String): String {
-        var s = src
+        // 保护 tikzcd / tikzpicture / circuitikz 环境，避免全局删除 chemfig \arrow 时误删交换图箭头
+        val held = ArrayList<String>()
+        val protectedEnvRx = Regex("""\\begin\{(tikzcd|tikzpicture|circuitikz)\}[\s\S]*?\\end\{\1\}""")
+        var s = protectedEnvRx.replace(src) { m ->
+            val idx = held.size
+            held += m.value
+            "\uE004$idx\uE005"
+        }
         s = s.replace(Regex("""\\schemestart\b"""), "\n")
         s = s.replace(Regex("""\\schemestop\b"""), "\n")
         s = s.replace(Regex("""\\\+"""), "\n+\n")
         s = s.replace(Regex("""\\begin\{(?:center|figure|flushleft|flushright)\}(?:\[[^\]]*\])?"""), "")
         s = s.replace(Regex("""\\end\{(?:center|figure|flushleft|flushright)\}"""), "")
         s = dropBracedCommand(s, "arrow")
-        return s
+        return Regex("""\uE004(\d+)\uE005""").replace(s) { m ->
+            held.getOrElse(m.groupValues[1].toInt()) { "" }
+        }
     }
 
     private fun dropBracedCommand(src: String, cmd: String): String {
@@ -278,6 +296,11 @@ object LatexBodies {
                 i += 2
                 continue
             }
+            if (src.startsWith("\\\\", i)) {
+                out.append("\\\\")
+                i += 2
+                continue
+            }
             if (src.startsWith("\\[", i) || src.startsWith("\\(", i)) {
                 math++
                 out.append(src, i, i + 2)
@@ -327,6 +350,11 @@ object LatexBodies {
             if (src.startsWith("$$", i)) {
                 math = if (math == 0) 2 else 0
                 out.append("$$")
+                i += 2
+                continue
+            }
+            if (src.startsWith("\\\\", i)) {
+                out.append("\\\\")
                 i += 2
                 continue
             }
@@ -776,6 +804,9 @@ object LatexBodies {
         for (cmd in listOf("sisetup", "pgfplotsset", "usetikzlibrary", "tikzset", "pgfkeys", "label", "tag")) {
             s = dropBraced(s, cmd)
         }
+        // 纯版面留白/分页控制命令不应把源码露在手表正文里
+        s = s.replace(Regex("""\\(?:vspace|hspace)\*?\s*\{[^{}]*\}"""), "")
+        s = s.replace(Regex("""\\(?:smallskip|medskip|bigskip|noindent|clearpage|newpage|hfill|vfill)\b"""), "")
         s = s.replace(Regex("""\\begin\{table\*?\}(?:\[[^\]]*\])?"""), "")
         s = s.replace(Regex("""\\end\{table\*?\}"""), "")
         s = s.replace(Regex("""\\centering\b"""), "")

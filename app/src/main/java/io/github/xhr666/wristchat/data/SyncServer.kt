@@ -327,7 +327,7 @@ class SyncServer(
                     contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
                 }
             }
-            val safeLen = if (contentLength in 1..1_048_576) contentLength else 0
+            val safeLen = if (contentLength in 1..8_388_608) contentLength else 0
             val body = if (safeLen > 0) {
                 val buf = ByteArray(safeLen)
                 var off = 0
@@ -358,102 +358,788 @@ class SyncServer(
 
         private val PAGE_HTML = """
 <!DOCTYPE html>
-<html lang="zh"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>WristChat 同步</title>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WristChat 手机同步</title>
 <style>
+:root{
+  --bg:#0b1016;--surface:#131b24;--surface-2:#1a2430;--border:#273444;--border-hi:#3d5169;
+  --text:#edf2f7;--muted:#8f9eb0;--accent:#4d9fff;--accent-bg:rgba(77,159,255,.14);
+  --ok:#34d399;--ok-bg:rgba(52,211,153,.14);--err:#fb7185;--err-bg:rgba(251,113,133,.14);
+  --radius:14px;--target:44px;
+}
+@media (pointer:coarse){:root{--target:48px}}
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:-apple-system,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:#0f1419;color:#e8eaed;min-height:100vh;display:flex;flex-direction:column;padding:16px;font-size:16px}
-h1{font-size:20px;margin:6px 0 4px;text-align:center}
-h2{font-size:15px;margin:20px 0 6px;color:#9aa4af}
-.sub{color:#9aa4af;font-size:13px;text-align:center;margin-bottom:14px}
-label{display:block;font-size:13px;margin:10px 0 4px;color:#c3cbd4}
-input,select,textarea{width:100%;background:#1b2228;border:1px solid #3a4450;color:#e8eaed;border-radius:10px;padding:12px;font-size:17px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:#4d9fff}
-button{width:100%;padding:14px;margin-top:14px;background:#4d9fff;border:none;border-radius:10px;color:#fff;font-size:18px;font-weight:600}
-button:active{opacity:.85}
-#msg,#msg2{margin-top:12px;padding:10px;border-radius:10px;text-align:center;display:none}
-.ok{background:#143d26;color:#7dffa8}.err{background:#3d1414;color:#ff9d9d}
+html{scroll-padding-bottom:calc(5.5rem + env(safe-area-inset-bottom,0px))}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  background:var(--bg);color:var(--text);line-height:1.5;min-height:100vh;overflow-wrap:break-word;
+  padding-bottom:calc(6rem + env(safe-area-inset-bottom,0px));
+}
+h1,h2,h3{text-wrap:balance}
+.wrap{max-width:640px;margin:0 auto;padding:16px max(14px,env(safe-area-inset-left,0px)) 24px max(14px,env(safe-area-inset-right,0px))}
+.visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}
+
+/* 顶部栏 */
+.topbar{
+  position:sticky;top:0;z-index:20;background:rgba(11,16,22,.92);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border);padding:max(10px,env(safe-area-inset-top,0px)) 16px 10px;
+}
+.topbar-in{max-width:640px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.brand{display:flex;align-items:center;gap:8px;min-width:0}
+.brand h1{font-size:1.1rem;font-weight:700;letter-spacing:.2px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:600;background:var(--surface-2);color:var(--muted);border:1px solid var(--border)}
+.badge.ok{background:var(--ok-bg);color:var(--ok);border-color:rgba(52,211,153,.35)}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.ghost-btn{
+  background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:10px;
+  padding:0 12px;min-block-size:38px;font:inherit;font-size:.86rem;cursor:pointer;
+}
+.ghost-btn:active{opacity:.8}
+
+/* 认证卡片 */
+.auth-card{
+  background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:24px 18px;
+  margin-top:28px;box-shadow:0 10px 30px rgba(0,0,0,.3);
+}
+.auth-card h2{font-size:1.15rem;text-align:center;margin-bottom:6px}
+.sub{color:var(--muted);font-size:.88rem;text-align:center;margin-bottom:16px}
+.pin-row{display:flex;gap:8px;align-items:stretch}
+.pin-input{
+  flex:1;text-align:center;font-size:1.5rem !important;letter-spacing:10px;font-weight:700;
+}
+
+/* 标签导航 */
+.tabs{
+  display:grid;grid-template-columns:repeat(4,1fr);gap:6px;
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:5px;
+  margin-bottom:14px;
+}
+.tab{
+  background:transparent;color:var(--muted);border:none;border-radius:10px;
+  min-block-size:var(--target);padding:6px 4px;font:inherit;font-size:.86rem;font-weight:600;cursor:pointer;
+  transition:background .15s,color .15s;
+}
+.tab[aria-selected="true"]{background:var(--accent);color:#fff}
+.panel[hidden]{display:none}
+
+/* 卡片与表单控件 */
+.card{
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);
+  padding:16px;margin-bottom:14px;
+}
+fieldset.card{border:1px solid var(--border)}
+fieldset.card > legend{
+  font-size:.96rem;font-weight:700;color:var(--text);padding:0 6px;margin-bottom:4px;
+}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.card-title{font-size:.98rem;font-weight:700}
+.hint{color:var(--muted);font-size:.82rem;margin-top:4px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field:last-child{margin-bottom:0}
+.field label{font-size:.86rem;color:#c7d3e0;font-weight:500}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+input[type="text"],input[type="password"],input[type="number"],input[type="url"],select,textarea{
+  width:100%;font:inherit;font-size:max(1rem,1em);color:var(--text);
+  background:var(--surface-2);border:1px solid var(--border);border-radius:11px;
+  padding:10px 12px;min-block-size:var(--target);
+}
+textarea{min-block-size:88px;resize:vertical;line-height:1.5}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,label.file-zone:focus-within{
+  outline:2px solid var(--accent);outline-offset:2px;border-color:var(--accent);
+}
+.input-group{display:flex;gap:8px;align-items:stretch}
+.input-group input{flex:1;min-width:0}
+
+/* 开关与分段单选 */
+.switch-row{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  min-block-size:var(--target);padding:6px 2px;cursor:pointer;
+}
+input[type="checkbox"][switch]{
+  appearance:none;-webkit-appearance:none;width:48px;height:28px;border-radius:999px;
+  background:#2d3b4d;border:1px solid var(--border-hi);position:relative;cursor:pointer;
+  transition:background .18s;flex-shrink:0;accent-color:var(--accent);
+}
+input[type="checkbox"][switch]::after{
+  content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+  background:#fff;transition:transform .18s;
+}
+input[type="checkbox"][switch]:checked{background:var(--accent);border-color:var(--accent)}
+input[type="checkbox"][switch]:checked::after{transform:translateX(20px)}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.seg label{
+  display:flex;align-items:center;justify-content:center;min-block-size:var(--target);
+  background:var(--surface-2);border:1px solid var(--border);border-radius:10px;
+  cursor:pointer;font-size:.9rem;font-weight:600;color:var(--muted);position:relative;
+}
+.seg label:has(input:checked){background:var(--accent-bg);border-color:var(--accent);color:var(--text)}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+
+/* 快捷输入独立卡片 */
+.quick-list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.q-item{
+  background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:10px;
+  display:flex;flex-direction:column;gap:8px;
+}
+.q-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.q-num{font-size:.8rem;font-weight:700;color:var(--accent);background:var(--accent-bg);padding:3px 9px;border-radius:999px}
+.q-acts{display:flex;gap:6px}
+.mini-btn{
+  min-block-size:36px;min-inline-size:36px;padding:0 10px;border-radius:9px;
+  border:1px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-size:.82rem;cursor:pointer;
+}
+.mini-btn.danger{color:var(--err);border-color:rgba(251,113,133,.35);background:var(--err-bg)}
+.q-item textarea{min-block-size:66px;background:var(--bg);font-size:.95rem}
+.add-btn{
+  width:100%;min-block-size:var(--target);border-radius:12px;border:1.5px dashed var(--accent);
+  background:var(--accent-bg);color:var(--accent);font:inherit;font-weight:600;cursor:pointer;
+}
+
+/* 文件选择区与已选文件芯片 */
+.file-zone{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  min-block-size:84px;padding:14px;border-radius:12px;border:1.5px dashed var(--border-hi);
+  background:var(--surface-2);text-align:center;cursor:pointer;margin-bottom:10px;
+}
+.file-zone strong{color:var(--accent);font-size:.95rem}
+.file-zone span{color:var(--muted);font-size:.8rem}
+.chip-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.chip{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:8px 10px;
+}
+.chip-info{min-width:0;flex:1}
+.chip-name{font-size:.9rem;font-weight:600;overflow-wrap:anywhere}
+.chip-meta{font-size:.78rem;color:var(--muted)}
+details.fold{margin-top:8px}
+details.fold summary{
+  cursor:pointer;color:var(--muted);font-size:.85rem;padding:8px 2px;list-style:none;
+}
+details.fold summary::before{content:"▸ ";color:var(--accent)}
+details.fold[open] summary::before{content:"▾ "}
+
+/* 已安装技能列表 */
+.skill-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px;border-radius:11px;background:var(--surface-2);border:1px solid var(--border);margin-bottom:8px;
+}
+.skill-row.removed{opacity:.45;text-decoration:line-through}
+.skill-meta{min-width:0;flex:1}
+.skill-title{font-size:.92rem;font-weight:600;overflow-wrap:anywhere}
+.skill-desc{font-size:.78rem;color:var(--muted);margin-top:2px}
+.skill-ctrl{display:flex;align-items:center;gap:8px;flex-shrink:0}
+
+/* 日志链接卡片 */
+.log-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.log-link{
+  display:flex;flex-direction:column;justify-content:center;gap:4px;min-block-size:66px;
+  padding:12px;border-radius:12px;background:var(--surface-2);border:1px solid var(--border);
+  color:var(--text);text-decoration:none;
+}
+.log-link strong{color:var(--accent);font-size:.94rem}
+.log-link span{color:var(--muted);font-size:.78rem}
+
+/* 按钮与提示条 */
+.primary-btn{
+  width:100%;min-block-size:var(--target);padding:12px 16px;border:none;border-radius:12px;
+  background:var(--accent);color:#fff;font:inherit;font-size:1rem;font-weight:700;cursor:pointer;
+}
+.primary-btn:disabled{opacity:.55;cursor:wait}
+.toast{
+  margin-top:10px;padding:10px 12px;border-radius:10px;font-size:.88rem;text-align:center;display:none;
+}
+.toast.ok{display:block;background:var(--ok-bg);color:var(--ok);border:1px solid rgba(52,211,153,.3)}
+.toast.err{display:block;background:var(--err-bg);color:var(--err);border:1px solid rgba(251,113,133,.3)}
+.save-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:25;
+  background:rgba(11,16,22,.94);backdrop-filter:blur(10px);border-top:1px solid var(--border);
+  padding:10px max(14px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));
+}
+.save-bar-in{max-width:640px;margin:0 auto}
+.save-bar .toast{margin-top:0;margin-bottom:8px}
+.empty{color:var(--muted);font-size:.86rem;text-align:center;padding:16px 8px}
 </style></head><body>
-<h1>WristChat 同步</h1>
-<p class="sub">先输入手表上显示的 4 位密钥,才能查看/修改设置</p>
-<input id="pin" type="password" placeholder="4 位密钥" inputmode="numeric" autocomplete="off" style="text-align:center;font-size:24px;letter-spacing:8px">
-<button onclick="load()" style="margin-top:10px">连接</button>
-<div id="msg"></div>
-<div id="form" style="display:none">
-<h2>对话参数</h2>
-<label>温度 (0-2)</label><input id="temperature" type="number" step="0.1" min="0" max="2">
-<label>Top P (0-1)</label><input id="topP" type="number" step="0.05" min="0" max="1">
-<label>最大 Token 数（留空表示无限制）</label><input id="maxTokens" type="number" min="0" max="1000000" placeholder="留空表示无限制">
-<label>思考模式</label><select id="thinking"><option value="true">开</option><option value="false">关</option></select>
-<label>思考强度</label><select id="effort"><option value="low">低</option><option value="high">高</option><option value="max">最大</option></select>
-<label>模型</label><input id="model" placeholder="deepseek-flash">
-<h2>服务</h2>
-<label>服务商</label><select id="provider"><option value="deepseek">DeepSeek</option><option value="qwen">通义千问</option><option value="glm">智谱 GLM</option><option value="kimi">Kimi</option><option value="volcano">火山方舟</option><option value="custom">自定义</option></select>
-<label>API Base URL</label><input id="baseUrl" placeholder="https://api.deepseek.com">
-<label>API 路径</label><input id="apiPath" placeholder="/chat/completions">
-<label>API Key(留空保持不变)</label><input id="apiKey" type="password" placeholder="sk-...">
-<h2>系统提示与技能</h2>
-<label>自定义系统 Prompt</label><textarea id="customPrompt" rows="4"></textarea>
-<label>导入技能(SKILL.md,留空跳过)</label><textarea id="skillContent" rows="4" placeholder="---&#10;name: xxx&#10;description: xxx&#10;---&#10;指令内容"></textarea>
-<label>技能文件名(可选)</label><input id="skillName" placeholder="myskill.md">
-<h2>快捷输入(每行一条)</h2>
-<textarea id="quickInputs" rows="4"></textarea>
-<h2>导入聊天记录(可选)</h2>
-<label>粘贴聊天 JSON/文本,保存即导入</label>
-<textarea id="chatImport" rows="4" placeholder='{"messages":[{"role":"user","content":"hi"}]}'></textarea>
-<button onclick="save()">保存到手表</button>
-<div id="msg2"></div>
-<h2>日志</h2>
-<p class="sub" style="text-align:left">排查崩溃/卡死时用,手机浏览器直接看</p>
-<a id="loglink" href="#" style="display:block;text-align:center;color:#4d9fff;font-size:16px;padding:10px">打开日志页</a>
-</div>
+<header class="topbar">
+  <div class="topbar-in">
+    <div class="brand">
+      <h1>WristChat 同步</h1>
+      <span id="connBadge" class="badge">未连接</span>
+    </div>
+    <button type="button" id="reloadBtn" class="ghost-btn" hidden>刷新配置</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="authSection" class="auth-card">
+    <h2>连接手表</h2>
+    <p class="sub">输入手表同步页显示的 4 位密钥以读写配置</p>
+    <form id="authForm">
+      <div class="field">
+        <label for="pin">4 位同步密钥</label>
+        <div class="pin-row">
+          <input id="pin" name="pin" class="pin-input" type="password" inputmode="numeric" maxlength="4" pattern="\d{4}" autocomplete="off" placeholder="••••" required>
+          <button type="button" id="togglePin" class="ghost-btn" aria-pressed="false" aria-label="显示密钥">显示</button>
+        </div>
+      </div>
+      <button type="submit" id="connectBtn" class="primary-btn">连接手表</button>
+      <div id="authMsg" class="toast" role="status" aria-live="polite"></div>
+    </form>
+  </section>
+
+  <form id="syncForm" hidden>
+    <nav class="tabs" role="tablist" aria-label="配置分区">
+      <button type="button" class="tab" role="tab" data-tab="quick" aria-selected="true" aria-controls="panel-quick">快捷输入</button>
+      <button type="button" class="tab" role="tab" data-tab="import" aria-selected="false" aria-controls="panel-import">技能/导入</button>
+      <button type="button" class="tab" role="tab" data-tab="config" aria-selected="false" aria-controls="panel-config">对话/服务</button>
+      <button type="button" class="tab" role="tab" data-tab="logs" aria-selected="false" aria-controls="panel-logs">运行日志</button>
+    </nav>
+
+    <!-- 1. 快捷输入：独立条目卡片 -->
+    <section id="panel-quick" class="panel" role="tabpanel">
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">快捷输入条目</span>
+          <span id="quickCount" class="hint">0 条</span>
+        </div>
+        <p class="hint" style="margin-bottom:12px">每条独立编辑、排序与删除，不再堆在一起；改完点底部「保存到手表」生效。</p>
+        <div id="quickList" class="quick-list"></div>
+        <button type="button" id="addQuickBtn" class="add-btn">+ 添加一条快捷输入</button>
+      </div>
+    </section>
+
+    <!-- 2. 技能管理与本地文件导入 -->
+    <section id="panel-import" class="panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">手表已安装技能</span>
+          <span id="skillCount" class="hint">0 个</span>
+        </div>
+        <div id="installedSkills"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">上传技能文件（SKILL.md）</span>
+        </div>
+        <label for="skillFile" class="file-zone">
+          <strong>点击选择手机文件</strong>
+          <span>支持多选 .md / .txt 或 .zip 技能包</span>
+        </label>
+        <input type="file" id="skillFile" name="skillFile" class="visually-hidden" accept=".md,.txt,.zip,text/markdown,text/plain,application/zip" multiple>
+        <div id="skillPickedList" class="chip-list"></div>
+        <details class="fold">
+          <summary>或者手动粘贴技能文本</summary>
+          <div class="field" style="margin-top:8px">
+            <label for="skillName">技能文件名（可选）</label>
+            <input type="text" id="skillName" name="skillName" placeholder="myskill.md" autocorrect="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="skillContent">SKILL.md 内容</label>
+            <textarea id="skillContent" name="skillContent" rows="4" placeholder="---&#10;name: xxx&#10;description: xxx&#10;---&#10;指令内容"></textarea>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <span class="card-title">导入聊天记录</span>
+        </div>
+        <label for="chatFile" class="file-zone">
+          <strong>从手机文件选择聊天备份</strong>
+          <span>支持 Chatbox .zip 备份、.json 或 .txt（最大 8 MB）</span>
+        </label>
+        <input type="file" id="chatFile" name="chatFile" class="visually-hidden" accept=".json,.txt,.md,.zip,application/json,text/plain,application/zip">
+        <div id="chatPicked" class="chip-list"></div>
+        <details class="fold">
+          <summary>或者手动粘贴聊天 JSON / 文本</summary>
+          <div class="field" style="margin-top:8px">
+            <label for="chatImport">聊天内容</label>
+            <textarea id="chatImport" name="chatImport" rows="4" placeholder='{"messages":[{"role":"user","content":"hi"}]}'></textarea>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <!-- 3. 对话参数与服务商 -->
+    <section id="panel-config" class="panel" role="tabpanel" hidden>
+      <fieldset class="card">
+        <legend>对话参数</legend>
+        <div class="field">
+          <label class="switch-row" for="thinking">
+            <span>思考模式</span>
+            <input type="checkbox" id="thinking" name="thinking" switch>
+          </label>
+        </div>
+        <div class="field">
+          <label>思考强度</label>
+          <div class="seg" role="radiogroup" aria-label="思考强度">
+            <label><input type="radio" name="effort" value="low">低</label>
+            <label><input type="radio" name="effort" value="high">高</label>
+            <label><input type="radio" name="effort" value="max">最大</label>
+          </div>
+        </div>
+        <div class="grid2">
+          <div class="field">
+            <label for="temperature">温度 (0–2)</label>
+            <input type="number" id="temperature" name="temperature" step="0.1" min="0" max="2">
+          </div>
+          <div class="field">
+            <label for="topP">Top P (0–1)</label>
+            <input type="number" id="topP" name="topP" step="0.05" min="0" max="1">
+          </div>
+        </div>
+        <div class="field">
+          <label for="maxTokens">最大 Token 数（留空表示无限制）</label>
+          <input type="number" id="maxTokens" name="maxTokens" min="0" max="1000000" placeholder="留空表示无限制">
+        </div>
+        <div class="field">
+          <label for="model">模型名称</label>
+          <input type="text" id="model" name="model" placeholder="deepseek-flash" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>服务商与接口</legend>
+        <div class="field">
+          <label for="provider">服务商</label>
+          <select id="provider" name="provider">
+            <option value="deepseek">DeepSeek</option>
+            <option value="qwen">通义千问</option>
+            <option value="glm">智谱 GLM</option>
+            <option value="kimi">Kimi</option>
+            <option value="volcano">火山方舟</option>
+            <option value="custom">自定义</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="baseUrl">API Base URL</label>
+          <input type="url" id="baseUrl" name="baseUrl" placeholder="https://api.deepseek.com" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="apiPath">API 路径</label>
+          <input type="text" id="apiPath" name="apiPath" placeholder="/chat/completions" autocorrect="off" autocapitalize="none" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="apiKey">API Key（留空保持不变）</label>
+          <div class="input-group">
+            <input type="password" id="apiKey" name="apiKey" placeholder="sk-..." autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
+            <button type="button" id="toggleKey" class="ghost-btn" aria-pressed="false">显示</button>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset class="card">
+        <legend>系统提示词</legend>
+        <div class="field">
+          <label for="customPrompt">自定义系统 Prompt</label>
+          <textarea id="customPrompt" name="customPrompt" rows="5" placeholder="例如：回答简洁明了，优先直接给核心结论"></textarea>
+        </div>
+      </fieldset>
+    </section>
+
+    <!-- 4. 运行日志排查 -->
+    <section id="panel-logs" class="panel" role="tabpanel" hidden>
+      <div class="card">
+        <div class="card-head"><span class="card-title">手表运行日志</span></div>
+        <p class="hint" style="margin-bottom:12px">在手机浏览器直接查看或复制手表日志，排查崩溃、卡死与网络请求。</p>
+        <div class="log-grid">
+          <a id="logAll" class="log-link" href="#"><strong>汇总日志页</strong><span>崩溃 + ANR + 运行</span></a>
+          <a id="logApp" class="log-link" href="#"><strong>运行日志</strong><span>app.log 纯文本</span></a>
+          <a id="logCrash" class="log-link" href="#"><strong>崩溃日志</strong><span>crash.log 纯文本</span></a>
+          <a id="logAnr" class="log-link" href="#"><strong>卡死日志</strong><span>anr.log 纯文本</span></a>
+        </div>
+      </div>
+    </section>
+
+    <div class="save-bar">
+      <div class="save-bar-in">
+        <div id="saveMsg" class="toast" role="status" aria-live="polite"></div>
+        <button type="submit" id="saveBtn" class="primary-btn">保存到手表</button>
+      </div>
+    </div>
+  </form>
+</main>
+
 <script>
-var CUR='';
-function show(m,cls,target){var el=document.getElementById(target||'msg');el.textContent=m;el.className=cls;el.style.display='block';setTimeout(function(){el.style.display='none'},5000)}
-function load(){
-  CUR=document.getElementById('pin').value.trim();
-  if(CUR.length!==4){show('请输入 4 位密钥','err');return}
-  show('连接中…','ok');
-  fetch('/api/config?pin='+CUR).then(function(r){return r.json()}).then(function(j){
-    if(!j.ok){show(j.error||'密钥错误','err');return}
-    var c=j.config;
-    set('temperature',c.temperature);set('topP',c.topP);set('maxTokens',c.maxTokens>0?c.maxTokens:'');
-    document.getElementById('thinking').value=String(c.thinking);
-    document.getElementById('effort').value=c.effort;
-    set('model',c.model);set('provider',c.provider);set('baseUrl',c.baseUrl);set('apiPath',c.apiPath);
-    set('customPrompt',c.customPrompt);
-    document.getElementById('quickInputs').value=(c.quickInputs||[]).join('\n');
-    document.getElementById('form').style.display='block';
-    document.getElementById('loglink').href='/logs?pin='+CUR;
-    show('已连接','ok');
-  }).catch(function(){show('无法连接,确认手机与手表同一网络','err')});
-}
-function set(id,v){var el=document.getElementById(id);if(el){el.value=(v===undefined||v===null)?'':v}}
-function save(){
-  if(CUR.length!==4){show('请先连接','err','msg2');return}
-    var rawTok=document.getElementById('maxTokens').value.trim();
-    var body={
-    temperature:parseFloat(document.getElementById('temperature').value)||1,
-    topP:parseFloat(document.getElementById('topP').value)||1,
-    maxTokens:rawTok===''?0:(parseInt(rawTok)||0),
-    thinking:document.getElementById('thinking').value==='true',
-    effort:document.getElementById('effort').value,
-    model:document.getElementById('model').value.trim(),
-    provider:document.getElementById('provider').value,
-    baseUrl:document.getElementById('baseUrl').value.trim(),
-    apiPath:document.getElementById('apiPath').value.trim(),
-    customPrompt:document.getElementById('customPrompt').value,
-    quickInputs:document.getElementById('quickInputs').value.split('\n').map(function(x){return x.trim()}).filter(Boolean),
-    apiKey:document.getElementById('apiKey').value.trim(),
-    skillName:document.getElementById('skillName').value.trim(),
-    skillContent:document.getElementById('skillContent').value,
-    chatImport:document.getElementById('chatImport').value
-  };
-  fetch('/api/save?pin='+CUR,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-    .then(function(r){return r.json()}).then(function(j){show(j.ok?('已保存: '+j.message):(j.error||'保存失败'),j.ok?'ok':'err','msg2')})
-    .catch(function(){show('保存失败:网络错误','err','msg2')});
-}
+(function(){
+  var CUR = '';
+  var quickItems = [];
+  var installedSkills = [];
+  var deletedSkills = {};
+  var pendingSkillFiles = [];
+  var pendingChatFile = null;
+
+  var $ = function(id){ return document.getElementById(id); };
+  function showToast(el, text, cls){
+    el.textContent = text;
+    el.className = 'toast ' + cls;
+    if (el._timer) clearTimeout(el._timer);
+    el._timer = setTimeout(function(){ el.className = 'toast'; }, 6000);
+  }
+  function fmtBytes(n){
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+  function bindToggle(btnId, inputId){
+    $(btnId).addEventListener('click', function(){
+      var inp = $(inputId);
+      var showing = inp.type === 'text';
+      inp.type = showing ? 'password' : 'text';
+      this.setAttribute('aria-pressed', String(!showing));
+      this.textContent = showing ? '显示' : '隐藏';
+    });
+  }
+  bindToggle('togglePin', 'pin');
+  bindToggle('toggleKey', 'apiKey');
+
+  // 标签页切换
+  var tabs = document.querySelectorAll('.tab');
+  tabs.forEach(function(tab){
+    tab.addEventListener('click', function(){
+      var target = tab.getAttribute('data-tab');
+      tabs.forEach(function(t){ t.setAttribute('aria-selected', String(t === tab)); });
+      document.querySelectorAll('.panel').forEach(function(p){
+        p.hidden = p.id !== 'panel-' + target;
+      });
+    });
+  });
+
+  // 渲染独立快捷输入卡片列表
+  function renderQuickList(focusLast){
+    var box = $('quickList');
+    box.innerHTML = '';
+    $('quickCount').textContent = quickItems.length + ' 条';
+    if (!quickItems.length) {
+      var emp = document.createElement('div');
+      emp.className = 'empty';
+      emp.textContent = '暂无快捷输入，点击下方按钮添加';
+      box.appendChild(emp);
+      return;
+    }
+    quickItems.forEach(function(text, idx){
+      var card = document.createElement('div');
+      card.className = 'q-item';
+
+      var head = document.createElement('div');
+      head.className = 'q-head';
+      var num = document.createElement('span');
+      num.className = 'q-num';
+      num.textContent = '#' + (idx + 1);
+      head.appendChild(num);
+
+      var acts = document.createElement('div');
+      acts.className = 'q-acts';
+      if (idx > 0) {
+        var up = document.createElement('button');
+        up.type = 'button'; up.className = 'mini-btn'; up.textContent = '↑';
+        up.setAttribute('aria-label', '上移第 ' + (idx + 1) + ' 条');
+        up.addEventListener('click', function(){
+          var t = quickItems[idx - 1]; quickItems[idx - 1] = quickItems[idx]; quickItems[idx] = t;
+          renderQuickList(false);
+        });
+        acts.appendChild(up);
+      }
+      if (idx < quickItems.length - 1) {
+        var dn = document.createElement('button');
+        dn.type = 'button'; dn.className = 'mini-btn'; dn.textContent = '↓';
+        dn.setAttribute('aria-label', '下移第 ' + (idx + 1) + ' 条');
+        dn.addEventListener('click', function(){
+          var t = quickItems[idx + 1]; quickItems[idx + 1] = quickItems[idx]; quickItems[idx] = t;
+          renderQuickList(false);
+        });
+        acts.appendChild(dn);
+      }
+      var del = document.createElement('button');
+      del.type = 'button'; del.className = 'mini-btn danger'; del.textContent = '删除';
+      del.addEventListener('click', function(){
+        quickItems.splice(idx, 1);
+        renderQuickList(false);
+      });
+      acts.appendChild(del);
+      head.appendChild(acts);
+      card.appendChild(head);
+
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.rows = Math.min(6, Math.max(2, Math.ceil((text.length || 1) / 22)));
+      ta.placeholder = '输入快捷短语或常用提示词…';
+      ta.addEventListener('input', function(){ quickItems[idx] = ta.value; });
+      card.appendChild(ta);
+      box.appendChild(card);
+    });
+    if (focusLast) {
+      var tas = box.querySelectorAll('textarea');
+      if (tas.length) tas[tas.length - 1].focus();
+    }
+  }
+
+  $('addQuickBtn').addEventListener('click', function(){
+    quickItems.push('');
+    renderQuickList(true);
+  });
+
+  // 渲染已安装技能
+  function renderInstalledSkills(){
+    var box = $('installedSkills');
+    box.innerHTML = '';
+    var activeCount = installedSkills.filter(function(s){ return !deletedSkills[s.fileName]; }).length;
+    $('skillCount').textContent = activeCount + ' 个';
+    if (!installedSkills.length) {
+      var emp = document.createElement('div');
+      emp.className = 'empty';
+      emp.textContent = '手表暂未安装技能，可在下方直接上传 SKILL.md 文件';
+      box.appendChild(emp);
+      return;
+    }
+    installedSkills.forEach(function(sk){
+      var isDel = !!deletedSkills[sk.fileName];
+      var row = document.createElement('div');
+      row.className = 'skill-row' + (isDel ? ' removed' : '');
+
+      var meta = document.createElement('div');
+      meta.className = 'skill-meta';
+      var title = document.createElement('div');
+      title.className = 'skill-title';
+      title.textContent = sk.name || sk.fileName;
+      var desc = document.createElement('div');
+      desc.className = 'skill-desc';
+      desc.textContent = sk.description ? (sk.fileName + ' · ' + sk.description) : sk.fileName;
+      meta.appendChild(title); meta.appendChild(desc);
+      row.appendChild(meta);
+
+      var ctrl = document.createElement('div');
+      ctrl.className = 'skill-ctrl';
+      var sw = document.createElement('input');
+      sw.type = 'checkbox'; sw.setAttribute('switch', '');
+      sw.checked = !!sk.enabled;
+      sw.disabled = isDel;
+      sw.setAttribute('aria-label', '启用 ' + (sk.name || sk.fileName));
+      sw.addEventListener('change', function(){ sk.enabled = sw.checked; });
+      ctrl.appendChild(sw);
+
+      var del = document.createElement('button');
+      del.type = 'button'; del.className = 'mini-btn ' + (isDel ? '' : 'danger');
+      del.textContent = isDel ? '撤销' : '删除';
+      del.addEventListener('click', function(){
+        if (deletedSkills[sk.fileName]) delete deletedSkills[sk.fileName];
+        else deletedSkills[sk.fileName] = true;
+        renderInstalledSkills();
+      });
+      ctrl.appendChild(del);
+      row.appendChild(ctrl);
+      box.appendChild(row);
+    });
+  }
+
+  // 渲染待上传技能文件列表
+  function renderSkillPicked(){
+    var box = $('skillPickedList');
+    box.innerHTML = '';
+    pendingSkillFiles.forEach(function(f, idx){
+      var chip = document.createElement('div');
+      chip.className = 'chip';
+      var info = document.createElement('div');
+      info.className = 'chip-info';
+      var nm = document.createElement('div'); nm.className = 'chip-name'; nm.textContent = f.name;
+      var mt = document.createElement('div'); mt.className = 'chip-meta'; mt.textContent = fmtBytes(f.size) + ' · 待保存到手表';
+      info.appendChild(nm); info.appendChild(mt);
+      var rm = document.createElement('button');
+      rm.type = 'button'; rm.className = 'mini-btn danger'; rm.textContent = '移除';
+      rm.addEventListener('click', function(){ pendingSkillFiles.splice(idx, 1); renderSkillPicked(); });
+      chip.appendChild(info); chip.appendChild(rm);
+      box.appendChild(chip);
+    });
+  }
+
+  function readFileAsBase64(file, cb){
+    var reader = new FileReader();
+    reader.onload = function(){
+      var res = String(reader.result || '');
+      var idx = res.indexOf(',');
+      cb(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  $('skillFile').addEventListener('change', function(){
+    var files = Array.prototype.slice.call(this.files || []);
+    this.value = '';
+    files.forEach(function(file){
+      if (file.size > 6 * 1024 * 1024) {
+        showToast($('saveMsg'), '文件过大（上限 6 MB）：' + file.name, 'err');
+        return;
+      }
+      if (/\.zip$/i.test(file.name)) {
+        readFileAsBase64(file, function(b64){
+          pendingSkillFiles.push({ name: file.name, size: file.size, zipBase64: b64 });
+          renderSkillPicked();
+        });
+      } else {
+        var r = new FileReader();
+        r.onload = function(){
+          pendingSkillFiles.push({ name: file.name, size: file.size, content: String(r.result || '') });
+          renderSkillPicked();
+        };
+        r.readAsText(file, 'utf-8');
+      }
+    });
+  });
+
+  function renderChatPicked(){
+    var box = $('chatPicked');
+    box.innerHTML = '';
+    if (!pendingChatFile) return;
+    var chip = document.createElement('div');
+    chip.className = 'chip';
+    var info = document.createElement('div');
+    info.className = 'chip-info';
+    var nm = document.createElement('div'); nm.className = 'chip-name'; nm.textContent = pendingChatFile.name;
+    var mt = document.createElement('div'); mt.className = 'chip-meta'; mt.textContent = fmtBytes(pendingChatFile.size) + ' · 待导入到手表';
+    info.appendChild(nm); info.appendChild(mt);
+    var rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'mini-btn danger'; rm.textContent = '移除';
+    rm.addEventListener('click', function(){ pendingChatFile = null; renderChatPicked(); });
+    chip.appendChild(info); chip.appendChild(rm);
+    box.appendChild(chip);
+  }
+
+  $('chatFile').addEventListener('change', function(){
+    var file = (this.files || [])[0];
+    this.value = '';
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      showToast($('saveMsg'), '备份文件过大（上限 6 MB）', 'err');
+      return;
+    }
+    if (/\.zip$/i.test(file.name)) {
+      readFileAsBase64(file, function(b64){
+        pendingChatFile = { name: file.name, size: file.size, zipBase64: b64 };
+        renderChatPicked();
+      });
+    } else {
+      var r = new FileReader();
+      r.onload = function(){
+        pendingChatFile = { name: file.name, size: file.size, text: String(r.result || '') };
+        renderChatPicked();
+      };
+      r.readAsText(file, 'utf-8');
+    }
+  });
+
+  function setVal(id, v){ var el = $(id); if (el) el.value = (v === undefined || v === null) ? '' : v; }
+
+  function loadConfig(silent){
+    if (CUR.length !== 4) { showToast($('authMsg'), '请输入 4 位密钥', 'err'); return; }
+    if (!silent) showToast($('authMsg'), '正在连接手表…', 'ok');
+    fetch('/api/config?pin=' + encodeURIComponent(CUR))
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j.ok) { showToast($('authMsg'), j.error || '密钥错误', 'err'); return; }
+        var c = j.config || {};
+        setVal('temperature', c.temperature);
+        setVal('topP', c.topP);
+        setVal('maxTokens', c.maxTokens > 0 ? c.maxTokens : '');
+        $('thinking').checked = !!c.thinking;
+        var eff = c.effort || 'low';
+        document.querySelectorAll('input[name="effort"]').forEach(function(r){ r.checked = (r.value === eff); });
+        setVal('model', c.model);
+        setVal('provider', c.provider);
+        setVal('baseUrl', c.baseUrl);
+        setVal('apiPath', c.apiPath);
+        setVal('customPrompt', c.customPrompt);
+        quickItems = Array.isArray(c.quickInputs) ? c.quickInputs.slice() : [];
+        installedSkills = Array.isArray(c.skills) ? c.skills.slice() : [];
+        deletedSkills = {};
+        renderQuickList(false);
+        renderInstalledSkills();
+        $('logAll').href = '/logs?pin=' + encodeURIComponent(CUR);
+        $('logApp').href = '/logs/app?pin=' + encodeURIComponent(CUR);
+        $('logCrash').href = '/logs/crash?pin=' + encodeURIComponent(CUR);
+        $('logAnr').href = '/logs/anr?pin=' + encodeURIComponent(CUR);
+        $('authSection').hidden = true;
+        $('syncForm').hidden = false;
+        $('reloadBtn').hidden = false;
+        $('connBadge').textContent = '已连接';
+        $('connBadge').className = 'badge ok';
+        if (!silent) showToast($('saveMsg'), '已连接手表并加载最新配置', 'ok');
+      })
+      .catch(function(){
+        showToast(silent ? $('saveMsg') : $('authMsg'), '无法连接手表，请确认同一 WiFi 且未开启手机 VPN', 'err');
+      });
+  }
+
+  $('authForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    CUR = $('pin').value.trim();
+    loadConfig(false);
+  });
+  $('reloadBtn').addEventListener('click', function(){ loadConfig(true); });
+
+  $('syncForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    if (CUR.length !== 4) { showToast($('saveMsg'), '请先连接手表', 'err'); return; }
+    var btn = $('saveBtn');
+    btn.disabled = true;
+    btn.textContent = '正在保存到手表…';
+    var effChecked = document.querySelector('input[name="effort"]:checked');
+    var rawTok = $('maxTokens').value.trim();
+    var body = {
+      temperature: parseFloat($('temperature').value) || 1,
+      topP: parseFloat($('topP').value) || 1,
+      maxTokens: rawTok === '' ? 0 : (parseInt(rawTok, 10) || 0),
+      thinking: $('thinking').checked,
+      effort: effChecked ? effChecked.value : 'low',
+      model: $('model').value.trim(),
+      provider: $('provider').value,
+      baseUrl: $('baseUrl').value.trim(),
+      apiPath: $('apiPath').value.trim(),
+      customPrompt: $('customPrompt').value,
+      quickInputs: quickItems.map(function(x){ return x.trim(); }).filter(Boolean),
+      apiKey: $('apiKey').value.trim(),
+      skillName: $('skillName').value.trim(),
+      skillContent: $('skillContent').value,
+      skillFiles: pendingSkillFiles.map(function(f){
+        return f.zipBase64 ? { name: f.name, zipBase64: f.zipBase64 } : { name: f.name, content: f.content };
+      }),
+      deleteSkills: Object.keys(deletedSkills),
+      skillStates: installedSkills.filter(function(s){ return !deletedSkills[s.fileName]; }).map(function(s){
+        return { fileName: s.fileName, enabled: !!s.enabled };
+      }),
+      chatImport: pendingChatFile && pendingChatFile.text ? pendingChatFile.text : $('chatImport').value,
+      chatImportZipBase64: pendingChatFile && pendingChatFile.zipBase64 ? pendingChatFile.zipBase64 : '',
+      chatImportName: pendingChatFile ? pendingChatFile.name : 'web_chat.json'
+    };
+    fetch('/api/save?pin=' + encodeURIComponent(CUR), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (j.ok) {
+          pendingSkillFiles = [];
+          pendingChatFile = null;
+          $('skillContent').value = '';
+          $('skillName').value = '';
+          $('chatImport').value = '';
+          $('apiKey').value = '';
+          renderSkillPicked();
+          renderChatPicked();
+          showToast($('saveMsg'), j.message || '已保存到手表', 'ok');
+          loadConfig(true);
+        } else {
+          showToast($('saveMsg'), j.error || '保存失败', 'err');
+        }
+      })
+      .catch(function(){ showToast($('saveMsg'), '保存失败：网络连接中断', 'err'); })
+      .finally(function(){
+        btn.disabled = false;
+        btn.textContent = '保存到手表';
+      });
+  });
+})();
 </script></body></html>
         """
     }

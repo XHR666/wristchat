@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.xhr666.wristchat"
         minSdk = 30
         targetSdk = 34
-        versionCode = 73
-        versionName = "0.8.33"
+        versionCode = 74
+        versionName = "0.8.34"
     }
 
     signingConfigs {

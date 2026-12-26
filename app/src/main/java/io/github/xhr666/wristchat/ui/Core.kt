@@ -300,20 +300,49 @@ private fun SmallScrollIndicator(state: LazyListState, fromEnd: Boolean) {
     val info = state.layoutInfo
     val can = state.canScrollForward || state.canScrollBackward
     // 滚到一半 canScroll 会抖一帧。已经显示过就保持，直到内容确实装得下。
-    var show by remember { mutableStateOf(false) }
+    var show by remember(state) { mutableStateOf(false) }
     if (can) show = true
     else if (info.totalItemsCount <= info.visibleItemsInfo.size && state.firstVisibleItemScrollOffset == 0) show = false
     if (!show) return
-    val first = info.visibleItemsInfo.firstOrNull() ?: return
-    val arc = RimScroll.place(
-        index = state.firstVisibleItemIndex,
-        offset = state.firstVisibleItemScrollOffset,
-        itemSize = first.size,
+
+    // 按条目稳定 key 缓存已测量高度，避免跨短/长消息边界及 contentPadding 重叠期发生滚动条跳动
+    val sizeByKey = remember(state) { HashMap<Any, Int>() }
+    val indexToKey = remember(state) { HashMap<Int, Any>() }
+    var lastTotal by remember(state) { mutableIntStateOf(info.totalItemsCount) }
+    var lastArc by remember(state) { mutableStateOf<Pair<Float, Float>?>(null) }
+
+    if (info.totalItemsCount != lastTotal) {
+        indexToKey.clear()
+        lastTotal = info.totalItemsCount
+    }
+    val visible = info.visibleItemsInfo
+    if (visible.isEmpty()) return
+    for (vi in visible) {
+        if (vi.size > 0) {
+            sizeByKey[vi.key] = vi.size
+            indexToKey[vi.index] = vi.key
+        }
+    }
+    val knownSizes = HashMap<Int, Int>(indexToKey.size)
+    for ((idx, key) in indexToKey) {
+        sizeByKey[key]?.let { knownSizes[idx] = it }
+    }
+
+    val viewport = (info.viewportEndOffset - info.viewportStartOffset).coerceAtLeast(1)
+    val rawArc = RimScroll.fromKnownSizes(
+        firstIndex = state.firstVisibleItemIndex,
+        firstOffset = state.firstVisibleItemScrollOffset,
         total = info.totalItemsCount,
-        visibleCount = info.visibleItemsInfo.size,
+        viewport = viewport,
+        spacing = info.mainAxisItemSpacing,
+        beforePad = info.beforeContentPadding,
+        afterPad = info.afterContentPadding,
+        knownSizes = knownSizes,
         fromEnd = fromEnd,
     ) ?: return
-    RimArc(arc.first, arc.second)
+    val stableArc = RimScroll.holdArc(lastArc, rawArc, slop = 0.8f)
+    lastArc = stableArc
+    RimArc(stableArc.first, stableArc.second)
 }
 
 /** 贴圆边的 44° 短弧。列表和弹窗用同一条,不再在弹窗里另画一条竖线。 */

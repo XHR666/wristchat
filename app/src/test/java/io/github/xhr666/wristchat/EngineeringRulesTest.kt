@@ -1543,4 +1543,216 @@ class EngineeringRulesTest {
         assertTrue("结束后允许再次刷新", gate.tryEnter())
         gate.exit()
     }
+
+    @Test fun `D1 TikZ 正确解析相对坐标、scope 平移、多段平滑曲线与嵌套花括号标签`() {
+        // 1. 绝对坐标后接 ++ 相对坐标、scope 平移、圆形节点与化学下标标签（原电池示意图场景）
+        val cellSrc = """
+            \begin{tikzpicture}
+              \draw (0,0) rectangle ++(2,3);
+              \node[below] at (1,0) {ZnSO_4(aq)};
+              \begin{scope}[shift={(5,0)}]
+                \draw (0,0) rectangle ++(2,3);
+                \node[below] at (1,0) {CuSO_4(aq)};
+              \end{scope}
+              \draw (1,2) -- ++(0,2) -| (3.5,4);
+              \node[draw, circle] (V) at (3.5,4) {V};
+            \end{tikzpicture}
+        """.trimIndent()
+        val cellOps = io.github.xhr666.wristchat.data.TikzSketch.parse(cellSrc)
+        assertNotNull(cellOps)
+        val polys = cellOps!!.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Poly>()
+        assertTrue("scope 平移后的右烧杯应位于 x∈[5,7]: $polys", polys.any { p -> p.pts.any { it.first >= 6.9f } })
+        assertTrue("绝对坐标后 ++(0,2) 与 -| 应保持 x=1 上升到 y=4 拐角: $polys",
+            polys.any { p -> p.pts.any { kotlin.math.abs(it.first - 1f) < 0.05f && kotlin.math.abs(it.second - 4f) < 0.05f } })
+        assertTrue("\\node[draw, circle] 应绘制圆框", cellOps.any { it is io.github.xhr666.wristchat.data.TikzSketch.Op.Circle })
+        val cellLabels = cellOps.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Label>()
+        assertTrue("化学式下标应渲染为 ZnSO₄(aq): ${cellLabels.map { it.text }}", cellLabels.any { it.text.contains("ZnSO₄(aq)") })
+
+        // 2. 反应能量多段曲线、嵌套花括号标签 {$E_{a1}$} 与 inline node 锚点（能量图场景）
+        val energySrc = """
+            \begin{tikzpicture}
+              \draw[->] (0,0) -- (8,0) node[below] {反应坐标};
+              \draw[->] (0,0) -- (0,5) node[left, rotate=90] {能量};
+              \draw (0.5,1) to[out=0,in=180] (2,4) to[out=0,in=180] (4,2) to[out=0,in=180] (6,3) to[out=0,in=180] (7.5,0.5);
+              \draw[<->, dashed] (2,1) -- node[midway, left] {${'$'}E_{a1}${'$'}} (2,4);
+            \end{tikzpicture}
+        """.trimIndent()
+        val energyOps = io.github.xhr666.wristchat.data.TikzSketch.parse(energySrc)
+        assertNotNull(energyOps)
+        val cubics = energyOps!!.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Cubic>()
+        assertTrue("多段 to[out,in] 应生成 4 段平滑贝塞尔曲线，而非单段直线: count=${cubics.size}", cubics.size >= 4)
+        val eaLabel = energyOps.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Label>()
+            .firstOrNull { it.text == "Eₐ₁" }
+        assertNotNull("嵌套花括号标签 {\$E_{a1}\$} 应保留 E 并渲染为 Eₐ₁: ${energyOps.filterIsInstance<io.github.xhr666.wristchat.data.TikzSketch.Op.Label>()}", eaLabel)
+        assertEquals("midway 标签纵坐标应在线段中点 2.5", 2.5f, eaLabel!!.at.second, 0.05f)
+    }
+
+    @Test fun `D2 tikz-cd 经 forDisplay 保留箭头与换行间距且清除排版间距命令`() {
+        val raw = """
+            \begin{tikzcd}
+            \ce{C(s) + O2(g)} \arrow[rr, "\Delta H_1"] \arrow[dr, "\Delta H_2"'] & & \ce{CO2(g)} \\[2em]
+            & \ce{CO(g) + \frac{1}{2}O2(g)} \arrow[ur, "\Delta H_3"'] &
+            \end{tikzcd}
+            \vspace{1em}
+        """.trimIndent()
+        val displayed = io.github.xhr666.wristchat.data.LatexBodies.forDisplay(raw)
+        assertFalse("排版命令 \\vspace{1em} 不应残留在正文中: $displayed", displayed.contains("\\vspace"))
+        assertTrue("换行间距 \\\\[2em] 必须保持双反斜杠不被误折: $displayed", displayed.contains("\\\\[2em]"))
+        val cd = io.github.xhr666.wristchat.data.TikzCd.parse(displayed)
+        assertNotNull("forDisplay 后的 tikzcd 必须仍可解析: $displayed", cd)
+        assertEquals("应保留 2 行结构", 2, cd!!.rows)
+        assertEquals("3 条 \\arrow 不得被 schemes() 误删", 3, cd.arrows.size)
+        assertTrue("单元格不能残留 2em]: ${cd.cells}", cd.cells.none { it.text.contains("2em]") })
+        assertTrue("第二行应正确保留 CO(g) 与 O₂(g): ${cd.cells}", cd.cells.any { it.row == 1 && it.text.contains("CO(g)") && it.text.contains("O₂(g)") })
+
+        // 也支持 from=r-c, to=r-c 语法
+        val fromTo = io.github.xhr666.wristchat.data.TikzCd.parse("""
+            \begin{tikzcd}
+            A & B \\
+            C & D
+            \arrow["f", from=1-1, to=2-2]
+            \end{tikzcd}
+        """.trimIndent())
+        assertNotNull(fromTo)
+        assertEquals(1, fromTo!!.arrows.size)
+        assertEquals(0, fromTo.arrows[0].fromRow)
+        assertEquals(1, fromTo.arrows[0].toRow)
+        assertEquals(1, fromTo.arrows[0].toCol)
+    }
+
+    @Test fun `D3 滚动条跨短长消息交界处保持单调连续不抖动`() {
+        // 模拟倒序聊天列表：第 0 条短用户消息(60px)、第 1 条超长 AI 消息(2000px)、第 2 条短消息(100px)
+        val known = mapOf(0 to 60, 1 to 2000, 2 to 100)
+        val total = 3
+        val viewport = 400
+        val spacing = 8
+        val beforePad = 136
+        val afterPad = 16
+        val probes = listOf(
+            0 to 0,
+            0 to 30,
+            0 to 59,
+            1 to 0,
+            1 to 30,
+            1 to 600,
+            1 to 1400,
+        )
+        val starts = probes.map { (idx, off) ->
+            val arc = RimScroll.fromKnownSizes(
+                firstIndex = idx,
+                firstOffset = off,
+                total = total,
+                viewport = viewport,
+                spacing = spacing,
+                beforePad = beforePad,
+                afterPad = afterPad,
+                knownSizes = known,
+                fromEnd = true,
+            )
+            assertNotNull("超屏列表必须画出滚动条", arc)
+            arc!!.first
+        }
+        // 1. 严格单调向上（不允许原地停滞或反向回跳）
+        for (i in 1 until starts.size) {
+            val delta = starts[i - 1] - starts[i]
+            assertTrue("倒序向上滚动每一步都必须严格推进: starts=$starts delta[$i]=$delta", delta > 0.05f)
+        }
+        // 2. 跨短/长消息交界 (0,59) -> (1,0) 平滑过渡无跳变
+        val boundaryJump = starts[2] - starts[3]
+        assertTrue("消息交界跳变过大: $boundaryJump° (starts=$starts)", boundaryJump in 0.05f..0.6f)
+        // 3. 在 2000px 长消息内部滚动必须持续推进滑块覆盖大半轨道
+        assertTrue("长消息内部滚动应持续推进滑块: ${starts[3]} -> ${starts[6]}", starts[3] - starts[6] > 12f)
+    }
+
+    @Test fun `D4 支持 PGFPlots 3D 曲面、Mermaid 甘特图类图与 SVG defs 过滤`() {
+        // 1. PGFPlots 3D 双阱势能面
+        val surfSrc = """
+            \begin{tikzpicture}
+            \begin{axis}[view={55}{30}, xlabel=${'$'}x${'$'}, ylabel=${'$'}y${'$'}, zlabel=${'$'}V${'$'}]
+            \addplot3[surf, domain=-2:2, y domain=-2:2, samples=11] {(x^2 - 1)^2 + y^2};
+            \end{axis}
+            \end{tikzpicture}
+        """.trimIndent()
+        val surf = io.github.xhr666.wristchat.data.PgfPlot.surface3D(surfSrc)
+        assertNotNull("应解析 \\addplot3 双阱势能面", surf)
+        assertEquals(55f, surf!!.azDeg, 0.1f)
+        assertEquals(30f, surf.elDeg, 0.1f)
+        assertEquals(11, surf.gridZ.size)
+        assertEquals(11, surf.gridZ[0].size)
+        // 中心 (0,0) 势垒为 1.0，势阱 (±1,0) 为 0.0
+        assertTrue("中心势垒应高于势阱", surf.gridZ[5][5] > 0.8f)
+
+        // 2. Mermaid 甘特图
+        val gantt = io.github.xhr666.wristchat.data.GraphDiagram.parseMermaid("""
+            gantt
+                title 实验进度
+                dateFormat YYYY-MM-DD
+                section 制备
+                样品前处理 :a1, 2024-01-01, 3d
+                溶液配制 :after a1, 2d
+        """.trimIndent())
+        assertTrue("应解析 Mermaid 甘特图: $gantt", gantt is io.github.xhr666.wristchat.data.GraphDiagram.Result.Gantt)
+        val g = gantt as io.github.xhr666.wristchat.data.GraphDiagram.Result.Gantt
+        assertEquals("实验进度", g.title)
+        assertEquals(2, g.tasks.size)
+        assertTrue("依赖任务开始时间应不早于前置任务结束时间", g.tasks[1].startDay >= g.tasks[0].endDay)
+
+        // 3. Mermaid 类图
+        val cls = io.github.xhr666.wristchat.data.GraphDiagram.parseMermaid("""
+            classDiagram
+                class Reaction {
+                    +str name
+                    +float ΔH
+                    +rate(T)
+                }
+                class CatalyzedReaction {
+                    +str catalyst
+                }
+                Reaction <|-- CatalyzedReaction
+        """.trimIndent())
+        assertTrue("应解析 Mermaid 类图: $cls", cls is io.github.xhr666.wristchat.data.GraphDiagram.Result.ClassGraph)
+        val cg = cls as io.github.xhr666.wristchat.data.GraphDiagram.Result.ClassGraph
+        assertEquals(2, cg.classes.size)
+        assertEquals(1, cg.relations.size)
+        assertTrue("Reaction 类应包含字段与方法", cg.classes[0].fields.size >= 2 && cg.classes[0].methods.size >= 1)
+
+        // 4. SVG 跳过 <defs> 内部不可见模板图形
+        val svg = io.github.xhr666.wristchat.data.SvgGraph.parse("""
+            <svg viewBox="0 0 200 100">
+              <defs><marker id="arr"><path d="M0 0 L10 5 L0 10 z"/></marker></defs>
+              <line x1="10" y1="50" x2="180" y2="50" stroke="#fff"/>
+            </svg>
+        """.trimIndent())
+        assertNotNull(svg)
+        assertEquals("defs 内 marker 路径不应被当作正文图形直接绘制", 1, svg!!.shapes.size)
+    }
+
+    @Test fun `D5 手机同步网页支持独立快捷输入与文件上传并放宽导入载荷上限`() {
+        val srv = io.github.xhr666.wristchat.data.SyncServer(
+            pin = "5678",
+            readConfig = { """{"model":"deepseek-flash","quickInputs":["条目一","条目二"],"skills":[]}""" },
+            applyConfig = { "已保存" },
+        )
+        assertTrue(srv.start())
+        try {
+            java.net.Socket("127.0.0.1", srv.port).use { sock ->
+                sock.soTimeout = 3000
+                sock.getOutputStream().write("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray())
+                sock.getOutputStream().flush()
+                val html = sock.getInputStream().readBytes().toString(Charsets.UTF_8)
+                assertTrue("应提供技能本地文件上传控件", html.contains("id=\"skillFile\"") && html.contains("type=\"file\""))
+                assertTrue("应提供聊天记录本地文件上传控件", html.contains("id=\"chatFile\""))
+                assertTrue("快捷输入应拆成独立条目列表而非单一文本框", html.contains("id=\"quickList\"") && html.contains("id=\"addQuickBtn\""))
+                assertFalse("表单不应使用内联 onclick 属性", html.contains("onclick="))
+            }
+        } finally {
+            srv.stop()
+        }
+        // 大载荷（1.2 MB）HTTP 请求体读取不应被旧 1 MB 上限静默清空
+        val bigBody = "a".repeat(1_200_000)
+        val rawReq = "POST /api/save?pin=5678 HTTP/1.1\r\nContent-Length: ${bigBody.length}\r\n\r\n$bigBody"
+        val parsed = io.github.xhr666.wristchat.data.SyncServer.readHttpRequest(rawReq.byteInputStream())
+        assertNotNull(parsed)
+        assertEquals(bigBody.length, parsed!!.second.length)
+    }
 }

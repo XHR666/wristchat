@@ -76,6 +76,48 @@ object RimScroll {
         return start to len
     }
 
+    /**
+     * 基于已测量的逐条像素高度计算连续无跳变滚动条：
+     * 已知条目累加真实像素高度，未入屏条目按已知高度均值估算，跨短/长消息交界处完全连续。
+     */
+    fun fromKnownSizes(
+        firstIndex: Int,
+        firstOffset: Int,
+        total: Int,
+        viewport: Int,
+        spacing: Int,
+        beforePad: Int,
+        afterPad: Int,
+        knownSizes: Map<Int, Int>,
+        fromEnd: Boolean,
+    ): Pair<Float, Float>? {
+        if (total <= 0 || viewport <= 0) return null
+        val positiveSizes = knownSizes.values.filter { it > 0 }
+        val fallback = if (positiveSizes.isNotEmpty()) positiveSizes.average().toFloat() else 80f
+
+        val safeIndex = firstIndex.coerceIn(0, total - 1)
+        var offsetPx = 0f
+        var rangePx = beforePad.toFloat() + afterPad.toFloat() + (total - 1).coerceAtLeast(0) * spacing.toFloat()
+        for (i in 0 until total) {
+            val h = knownSizes[i]?.takeIf { it > 0 }?.toFloat() ?: fallback
+            rangePx += h
+            if (i < safeIndex) {
+                offsetPx += h + spacing.toFloat()
+            }
+        }
+        val curSize = knownSizes[safeIndex]?.takeIf { it > 0 }?.toFloat() ?: fallback
+        offsetPx += firstOffset.toFloat().coerceIn(0f, curSize)
+
+        val scrollable = rangePx - viewport.toFloat()
+        if (scrollable <= 1f) return null
+        var p = (offsetPx / scrollable).coerceIn(0f, 1f)
+        if (fromEnd) p = 1f - p
+        // 使用固定弧长避免不同高度消息入屏时滑块长度本身抖动伸缩
+        val len = 16f
+        val start = (TRACK_SWEEP - len) * p + TRACK_START
+        return start to len
+    }
+
     /** 角度变化不到 1.5° 就保持上一帧。避免下半段在两个位置之间来回闪。 */
     fun holdArc(prev: Pair<Float, Float>?, next: Pair<Float, Float>, slop: Float = 1.5f): Pair<Float, Float> {
         if (prev == null) return next

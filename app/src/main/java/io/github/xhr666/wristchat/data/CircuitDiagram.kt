@@ -54,7 +54,11 @@ object CircuitDiagram {
             if (Regex("""\[\s*(?:ground|tlground|rground|sground)\b""").containsMatchIn(stmt.lowercase())) {
                 grounds += pt
             } else {
-                val txt = Regex("""\{([^{}]*)\}""").findAll(stmt).lastOrNull()?.groupValues?.get(1)?.trim().orEmpty()
+                val braceIdx = stmt.lastIndexOf('{')
+                val openIdx = findLastTopLevelBrace(stmt)
+                val txt = if (openIdx >= 0) LatexBodies.readBrace(stmt, openIdx)?.first?.trim().orEmpty()
+                    else if (braceIdx >= 0) stmt.substring(braceIdx + 1).substringBefore('}').trim()
+                    else ""
                 if (txt.isNotEmpty()) labels += pt to TikzSketch.plainLabel(txt)
             }
         }
@@ -230,6 +234,21 @@ object CircuitDiagram {
     private fun parsePoint(inside: String): Pair<Float, Float>? {
         val m = ptRegex.matchEntire(inside) ?: return null
         return m.groupValues[1].toFloat() to m.groupValues[2].toFloat()
+    }
+
+    private fun findLastTopLevelBrace(src: String): Int {
+        var depth = 0
+        var lastOpen = -1
+        for (i in src.indices) {
+            when (src[i]) {
+                '{' -> {
+                    if (depth == 0) lastOpen = i
+                    depth++
+                }
+                '}' -> if (depth > 0) depth--
+            }
+        }
+        return lastOpen
     }
 
     private fun findMatchingBracket(src: String, open: Int): Int {
