@@ -114,38 +114,51 @@ class SessionStore(private val context: Context) {
     fun briefs(): List<SessionBrief> {
         val files = dir.listFiles()?.filter { it.name.endsWith(".json") && !it.name.endsWith(".tmp") }
             ?: return emptyList()
+        val existing = HashSet<String>(files.size * 2)
         val out = ArrayList<SessionBrief>(files.size)
         for (f in files) {
+            existing.add(f.name)
             try {
-                val raw = f.readText()
-                val fast = parseBriefHeaderFast(raw)
-                if (fast != null) {
-                    out.add(fast)
-                    continue
+                val brief = sharedBriefCache.getOrLoad(f.name, f.lastModified(), f.length()) {
+                    loadBriefFromFile(f)
                 }
-                val o = JSONObject(raw)
-                val msgs = msgsOf(o)
-                var msgCost = 0.0
-                for (i in 0 until msgs.length()) {
-                    val c = msgs.optJSONObject(i)?.optDouble("cost", 0.0) ?: 0.0
-                    if (c.isFinite() && c > 0.0) msgCost += c
-                }
-                // 会话头里的 totalCost 可能只是标题请求(0.000x)。消息上的 cost 才是对话花费。
-                val stored = o.optDouble("totalCost", 0.0)
-                val briefCost = SessionAccounts.displayCost(if (stored.isNaN()) 0.0 else stored, listOf(msgCost))
-                out.add(SessionBrief(
-                    id = o.optString("id"),
-                    title = o.optString("title", "新会话"),
-                    updatedAt = o.optLong("updatedAt"),
-                    totalCost = briefCost,
-                    msgCount = msgs.length(),
-                ))
+                if (brief != null) out.add(brief)
             } catch (e: Exception) {
                 AppLog.i("sess", "bad ${f.name}: ${e.javaClass.simpleName}")
             }
         }
+        sharedBriefCache.prune(existing)
         out.sortByDescending { it.updatedAt }
         return out
+    }
+
+    private fun loadBriefFromFile(f: File): SessionBrief? {
+        val head = readHeadPrefix(f, BRIEF_HEAD_BYTES)
+        parseBriefHeaderPrefix(head)?.let { return it }
+        val raw = f.readText()
+        parseBriefHeaderFast(raw)?.let { return it }
+        val o = JSONObject(raw)
+        val msgs = msgsOf(o)
+        var msgCost = 0.0
+        for (i in 0 until msgs.length()) {
+            val c = msgs.optJSONObject(i)?.optDouble("cost", 0.0) ?: 0.0
+            if (c.isFinite() && c > 0.0) msgCost += c
+        }
+        val stored = o.optDouble("totalCost", 0.0)
+        val briefCost = SessionAccounts.displayCost(if (stored.isNaN()) 0.0 else stored, listOf(msgCost))
+        return SessionBrief(
+            id = o.optString("id"),
+            title = o.optString("title", "新会话"),
+            updatedAt = o.optLong("updatedAt"),
+            totalCost = briefCost,
+            msgCount = msgs.length(),
+        )
+    }
+
+    private fun readHeadPrefix(f: File, maxBytes: Int): String {
+        val buf = ByteArray(maxBytes)
+        val n = java.io.FileInputStream(f).use { it.read(buf) }
+        return if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8)
     }
 
     fun load(id: String): Session? = load(File(dir, "$id.json"))
@@ -345,71 +358,87 @@ class SessionStore(private val context: Context) {
     }
 
     companion object {
+        private const val BRIEF_HEAD_BYTES = 2048
+        private val sharedBriefCache = SessionBriefCache()
+
         /**
-         * 轻量顶层 JSON 字段快读：直接从会话头提取摘要，跳过庞大的 `messages` 字段，
-         * 避免多会话/长会话场景在会话列表或冷启动时反序列化全部历史消息。
-         * 老格式（无 `msgCount` 字段）返回 null，交由完整解析兜底。
+         * 仅凭文件前 2KB 截断前缀提取顶层摘要字段：遇 `messages` 或头部字段齐备立即返回，
+         * 无需读取数 MB 正文；老格式无 `msgCount` 返回 null 交完整解析兜底。
          */
-        fun parseBriefHeaderFast(raw: String): SessionBrief? {
-            if (!raw.contains("\"msgCount\"")) return null
+        fun parseBriefHeaderPrefix(prefix: String): SessionBrief? {
+            if (!prefix.contains("\"msgCount\"")) return null
             var id: String? = null
             var title = "新会话"
             var updatedAt = 0L
             var totalCost = 0.0
             var msgCount = -1
 
-            var i = raw.indexOf('{')
+            var i = prefix.indexOf('{')
             if (i < 0) return null
             i++
-            val n = raw.length
+            val n = prefix.length
             while (i < n) {
-                while (i < n && (raw[i].isWhitespace() || raw[i] == ',')) i++
-                if (i >= n || raw[i] == '}') break
-                if (raw[i] != '"') return null
-                val keyRes = readJsonString(raw, i) ?: return null
+                while (i < n && (prefix[i].isWhitespace() || prefix[i] == ',')) i++
+                if (i >= n || prefix[i] == '}') break
+                if (prefix[i] != '"') break
+                val keyRes = readJsonString(prefix, i) ?: break
                 val key = keyRes.first
                 i = keyRes.second
-                while (i < n && raw[i].isWhitespace()) i++
-                if (i >= n || raw[i] != ':') return null
+                while (i < n && prefix[i].isWhitespace()) i++
+                if (i >= n || prefix[i] != ':') break
                 i++
-                while (i < n && raw[i].isWhitespace()) i++
+                while (i < n && prefix[i].isWhitespace()) i++
                 if (i >= n) break
+                if (key == "messages") {
+                    if (id != null && msgCount >= 0) break
+                    val next = skipJsonValue(prefix, i)
+                    if (next < 0) break
+                    i = next
+                    continue
+                }
                 when (key) {
                     "id" -> {
-                        val v = readJsonString(raw, i) ?: return null
+                        val v = readJsonString(prefix, i) ?: break
                         id = v.first
                         i = v.second
                     }
                     "title" -> {
-                        val v = readJsonString(raw, i) ?: return null
+                        val v = readJsonString(prefix, i) ?: break
                         title = v.first.ifBlank { "新会话" }
                         i = v.second
                     }
                     "updatedAt" -> {
-                        val v = readJsonPrimitive(raw, i)
+                        val v = readJsonPrimitive(prefix, i)
                         updatedAt = v.first.toLongOrNull() ?: 0L
                         i = v.second
                     }
                     "totalCost" -> {
-                        val v = readJsonPrimitive(raw, i)
+                        val v = readJsonPrimitive(prefix, i)
                         totalCost = v.first.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
                         i = v.second
                     }
                     "msgCount" -> {
-                        val v = readJsonPrimitive(raw, i)
+                        val v = readJsonPrimitive(prefix, i)
                         msgCount = v.first.toIntOrNull() ?: -1
                         i = v.second
                     }
                     else -> {
-                        i = skipJsonValue(raw, i)
-                        if (i < 0) return null
+                        val next = skipJsonValue(prefix, i)
+                        if (next < 0) break
+                        i = next
                     }
                 }
-                if (id != null && msgCount >= 0 && updatedAt > 0L && key == "messages") break
             }
             if (id.isNullOrBlank() || msgCount < 0) return null
             return SessionBrief(id = id, title = title, updatedAt = updatedAt, totalCost = totalCost, msgCount = msgCount)
         }
+
+        /**
+         * 轻量顶层 JSON 字段快读：直接从会话头提取摘要，跳过庞大的 `messages` 字段，
+         * 避免多会话/长会话场景在会话列表或冷启动时反序列化全部历史消息。
+         * 老格式（无 `msgCount` 字段）返回 null，交由完整解析兜底。
+         */
+        fun parseBriefHeaderFast(raw: String): SessionBrief? = parseBriefHeaderPrefix(raw)
 
         private fun readJsonString(s: String, openQuote: Int): Pair<String, Int>? {
             if (openQuote >= s.length || s[openQuote] != '"') return null
@@ -487,6 +516,32 @@ class SessionStore(private val context: Context) {
                 }
                 else -> readJsonPrimitive(s, start).second
             }
+        }
+    }
+}
+
+/** 按 (文件名, 修改时间, 字节长度) 缓存会话摘要，避免重复滑入会话页/余额页反复读盘。 */
+class SessionBriefCache {
+    private data class Entry(val mtime: Long, val length: Long, val brief: SessionStore.SessionBrief)
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Entry>()
+
+    fun getOrLoad(
+        fileName: String,
+        mtime: Long,
+        length: Long,
+        loader: () -> SessionStore.SessionBrief?,
+    ): SessionStore.SessionBrief? {
+        val hit = map[fileName]
+        if (hit != null && hit.mtime == mtime && hit.length == length) return hit.brief
+        val loaded = loader() ?: return null
+        map[fileName] = Entry(mtime, length, loaded)
+        return loaded
+    }
+
+    fun prune(existingNames: Set<String>) {
+        val it = map.keys.iterator()
+        while (it.hasNext()) {
+            if (it.next() !in existingNames) it.remove()
         }
     }
 }

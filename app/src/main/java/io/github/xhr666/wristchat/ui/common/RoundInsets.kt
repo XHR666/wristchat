@@ -81,6 +81,26 @@ object RoundInsets {
         return barInset(diameter, yTop, yBottom) + 2f
     }
 
+    /**
+     * 底部悬浮圆角胶囊的最大安全宽度：按圆方程精确保证胶囊左右半圆端帽最远点落在 (R - safetyMargin) 内，
+     * 避免圆屏底弧切掉胶囊两端圆角。
+     */
+    fun floatingPillWidth(
+        diameter: Float,
+        pillHeight: Float,
+        bottomMargin: Float,
+        safetyMargin: Float = 5f,
+    ): Float {
+        if (diameter <= 0f) return 0f
+        val r = diameter / 2f
+        val capR = (pillHeight / 2f).coerceAtLeast(1f)
+        val dy = r - bottomMargin - capR
+        val safeR = (r - safetyMargin - capR).coerceAtLeast(0f)
+        if (dy >= safeR) return (capR * 2f).coerceAtMost(diameter * 0.55f)
+        val halfStraight = sqrt((safeR * safeR - dy * dy).coerceAtLeast(0f))
+        return ((halfStraight + capR) * 2f).coerceIn(capR * 2f, diameter - safetyMargin * 2f)
+    }
+
     /** 全圆弹窗几何：标题贴上弧、正文充分利用中段弦宽、操作按钮贴下弧，不再在圆屏里套方块。 */
     fun roundDialogLayout(diameter: Float): RoundDialogMetrics {
         if (diameter <= 0f) return RoundDialogMetrics(0f, 0f, 0f, 0f, 0f)

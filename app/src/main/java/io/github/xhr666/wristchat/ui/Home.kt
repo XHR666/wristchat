@@ -110,14 +110,15 @@ fun HomePager(settings: SettingsStore) {
         LaunchedEffect(Unit) {
             withFrameNanos { }
             withFrameNanos { }
-            kotlinx.coroutines.delay(250)
+            kotlinx.coroutines.delay(450)
             snapshotFlow { !pagerState.isScrollInProgress }.first { it }
             neighborsReady = true
         }
-        // 后台轻预热 Markwon 与公式字体，避免首次渲染富文本时阻塞主线程
+        // 低优先级后台延后预热 Markwon 与公式字体，避免刚更新/冷启动时抢占 CPU 拖慢左右滑页
         LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(600)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.delay(1600)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                 io.github.xhr666.wristchat.ui.chat.RichText.warmUp(app)
             }
         }

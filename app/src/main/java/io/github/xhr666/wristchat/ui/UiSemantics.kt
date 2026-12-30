@@ -92,3 +92,8 @@ object SessionRowState {
 
     fun badgeText(current: Boolean): String = if (current) "当前" else ""
 }
+
+/** 思考过程交互模式：已完成消息打开全圆屏独立阅读弹窗避免倒序列表高度突变跳动，流式生成中保留消息内实时预览。 */
+object ThinkSheetMode {
+    fun shouldOpenDialog(streaming: Boolean): Boolean = !streaming
+}

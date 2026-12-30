@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2026-12-30 · v0.8.37(授权发布)
+- 版本:versionCode 77 / versionName 0.8.37
+- 底部悬浮输入胶囊与圆屏无切角：`ChatScreen` 主体由 `Column` 改为 `Box` 叠层，消息列表铺满圆屏并预留底部安全 `contentPadding`，彻底消除底部输入栏左右两侧黑块；`RoundInsets` 新增按圆方程精确求解胶囊半圆端帽最远点的 `floatingPillWidth`，改用整屏真实屏径计算悬浮输入胶囊宽度并适当收窄上浮，避免圆屏底弧切角
+- 思考内容独立全圆屏阅读弹窗：`ThinkSheetMode` 将已完成消息的思考过程改为点击弹出全圆屏 `CompactDialog`（支持表冠滚动、弧形滚动条与一键复制），彻底根除 `reverseLayout = true` 倒序列表原位展开时「先向上顶、再下跳」及多帧 `scrollBy` 过冲跳到上一条消息的问题；流式生成期间仍保留消息上方实时小窗
+- LaTeX 超采样笔画锐度恢复：`FormulaInk` 新增纯 Alpha 通道对比度锐化查找表（`boostAlpha` / `applyAlphaSharpen`），在保留 2× 超采样防中括号细上钩丢线与透明背景零噪点的前提下，将下采样摊薄的细笔画峰值不透明度恢复至全亮并保持彩字 RGB 不变
+- 冷启动滑页、会话与余额加载提速：`SessionStore` 新增 2 KB 头部前缀快读（`parseBriefHeaderPrefix`）与 `(文件名, mtime, size)` 级 `SessionBriefCache`，`ChatViewModel` 在加载当前会话后立即后台预填摘要且 `SessionsScreen` 取消 `delay(200)` 人为等待；`BalanceViewModel` 新增非敏感余额持久化快照（`BalanceSnapshot`）实现余额页冷启动 0ms 秒显并辅以后台更新提示，`BalanceRepository` 改为并发拉取官方余额与平台实时用量；`CenterFocusMath.movedVertically` 在水平翻页纵坐标不变时直接早退跳过卡片重算，`HomePager` 错峰延后并在低优先级后台线程预热字体，`AppLog.i` 改为单线程异步写盘避免阻塞主线程
+- 导出前绝对路径确认弹窗：新增 `ExportTarget` 统一确认文案与 `MediaStore` 写入目录，「导出会话」与「导出日志到 Download」点击后均先弹出确认/取消弹窗并明确展示目标绝对路径（`/storage/emulated/0/Download/WristChat/<日期>/…`）
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 121 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.36 为 115 / 0 / 0；隔离副本 7 组变异自证 M39–M45 期望红集 == 实际红集）
+- 未验:真机（手表端悬浮输入胶囊尺寸、思考阅读弹窗体验、LaTeX 锐度观感、冷启动/更新后滑页与会话/余额首屏耗时及导出确认交互）
+
 ## 2026-12-30 · v0.8.36(授权发布)
 - 版本:versionCode 76 / versionName 0.8.36
 - 行内 LaTeX 基线精确对齐与 2× 超采样抗锯齿：`RichText` 改用 `TeXFormula.TeXIconBuilder` 直接构建公式图标，行内公式启用 `STYLE_TEXT`（块级保持 `STYLE_DISPLAY`）并去除 `0.18×字号` 冗余留白；新增 `FormulaInk.baselinePx` 与 `alignInlineMetrics` 及自定义 `BaselineAlignedFormulaSpan` 替代系统 `ImageSpan`，使行内数学公式按真实基线与同行中英文对齐而不压低文字；所有常规与中等尺寸公式启用 2× 超采样抗锯齿下采样（超大公式自动回退 1× 防 OOM）、关闭小字号 TrueType hinting 并启用亚像素/线性文本标志，同时预留 ≥3px 上下安全留白，消除中括号与伸缩定界符薄上钩丢线或贴顶裁切；`SpannedTextBlock` 补齐轻微行距留白

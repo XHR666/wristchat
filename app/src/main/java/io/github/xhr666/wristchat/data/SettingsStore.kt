@@ -398,6 +398,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(KEY_LEDGER_DATE, "") ?: ""
         set(v) = prefs.edit().putString(KEY_LEDGER_DATE, v).save()
 
+    /** 最近一次余额/用量非敏感快照缓存（JSON，不含密钥），供余额页冷启动秒显。 */
+    var balanceCacheJson: String
+        get() = prefs.getString(KEY_BALANCE_CACHE, "") ?: ""
+        set(v) { prefs.edit().putString(KEY_BALANCE_CACHE, v).apply() }
+
     companion object {
         private const val KEY_PROVIDER = "provider"
         private const val KEY_API_KEY = "api_key"
@@ -532,6 +537,7 @@ Requirements:
         private const val KEY_LEDGER_LAST = "ledger_last"
         private const val KEY_LEDGER_USAGE = "ledger_usage"
         private const val KEY_LEDGER_DATE = "ledger_date"
+        private const val KEY_BALANCE_CACHE = "balance_cache_json"
         private const val KEY_VERSION_NAME = "version_name"
 
         const val PROVIDER_DEEPSEEK = "deepseek"

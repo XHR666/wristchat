@@ -89,4 +89,30 @@ object FormulaInk {
 
     fun inlineDrawOffsetY(bitmapHeight: Int, baselinePx: Int): Int =
         -baselinePx.coerceIn(1, bitmapHeight.coerceAtLeast(1))
+
+    /** 2x 超采样下采样后的 Alpha 锐化查找表：保留透明背景与低端抗锯齿，恢复主干及薄横钩全亮对比度。 */
+    private val ALPHA_LUT: IntArray = IntArray(256) { a ->
+        when {
+            a <= 0 -> 0
+            a <= 12 -> a
+            a >= 185 -> 255
+            else -> {
+                val t = (a - 12.0) / (185.0 - 12.0)
+                (12.0 + Math.pow(t, 0.66) * (255.0 - 12.0)).roundToInt().coerceIn(a, 255)
+            }
+        }
+    }
+
+    fun boostAlpha(alpha: Int): Int = ALPHA_LUT[alpha.coerceIn(0, 255)]
+
+    /** 仅对位图 Alpha 通道应用锐化查找表，完整保留原始 RGB（同时兼容黑白与彩色公式）。 */
+    fun applyAlphaSharpen(pixels: IntArray) {
+        for (i in pixels.indices) {
+            val px = pixels[i]
+            val a = (px ushr 24) and 0xFF
+            if (a in 1..254) {
+                pixels[i] = (ALPHA_LUT[a] shl 24) or (px and 0x00FFFFFF)
+            }
+        }
+    }
 }

@@ -1,5 +1,8 @@
 package io.github.xhr666.wristchat.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -32,44 +35,53 @@ class BalanceRepository(
     private val settings: SettingsStore,
 ) {
 
-    suspend fun fetch(): BalanceResult {
+    suspend fun fetch(): BalanceResult = coroutineScope {
         val key = settings.apiKey
-        if (key.isBlank()) return BalanceResult(null, null, "none", "未配置 API Key")
+        if (key.isBlank()) return@coroutineScope BalanceResult(null, null, "none", "未配置 API Key")
 
-        // ① 官方余额(仅 DeepSeek)
-        var balance: BalanceInfo? = null
-        var balanceError: String? = null
-        if (Providers.byId(settings.providerId).supportsBalance) {
-            try {
-                val (code, text) = Http.get("https://api.deepseek.com/user/balance", key)
-                if (code in 200..299) {
-                    val root = JSONObject(text)
-                    val infos = root.optJSONArray("balance_infos")?.optJSONObject(0)
-                    balance = infos?.let {
-                        BalanceInfo(
-                            isAvailable = root.optBoolean("is_available", true),
-                            currency = it.optString("currency", "CNY"),
-                            totalBalance = it.optString("total_balance", "0"),
-                            grantedBalance = it.optString("granted_balance", "0"),
-                            toppedUpBalance = it.optString("topped_up_balance", "0"),
-                        )
-                    }
-                } else balanceError = "余额接口 HTTP $code"
-            } catch (e: Exception) {
-                balanceError = e.message
-            }
-        }
-
-        // ② 今日用量:平台 Token 实时
+        val supportsBal = Providers.byId(settings.providerId).supportsBalance
         val token = settings.platformToken
-        if (token.isNotBlank()) {
-            val usage = try { fetchPlatformUsage(token) } catch (e: Exception) { null }
-            if (usage != null) return BalanceResult(balance, usage, "platform", balanceError)
+
+        // ① 官方余额与 ② 平台实时用量并发拉取，将冷启动等待时间由串行相加减半为两者最大值
+        val balanceJob = if (supportsBal) {
+            async(Dispatchers.IO) {
+                try {
+                    val (code, text) = Http.get("https://api.deepseek.com/user/balance", key, timeoutMs = 15000)
+                    if (code in 200..299) {
+                        val root = JSONObject(text)
+                        val infos = root.optJSONArray("balance_infos")?.optJSONObject(0)
+                        val info = infos?.let {
+                            BalanceInfo(
+                                isAvailable = root.optBoolean("is_available", true),
+                                currency = it.optString("currency", "CNY"),
+                                totalBalance = it.optString("total_balance", "0"),
+                                grantedBalance = it.optString("granted_balance", "0"),
+                                toppedUpBalance = it.optString("topped_up_balance", "0"),
+                            )
+                        }
+                        info to null
+                    } else null to "余额接口 HTTP $code"
+                } catch (e: Exception) {
+                    null to e.message
+                }
+            }
+        } else null
+
+        val usageJob = if (token.isNotBlank()) {
+            async(Dispatchers.IO) {
+                try { fetchPlatformUsage(token) } catch (_: Exception) { null }
+            }
+        } else null
+
+        val (balance, balanceError) = balanceJob?.await() ?: (null to null)
+        val platformUsage = usageJob?.await()
+        if (platformUsage != null) {
+            return@coroutineScope BalanceResult(balance, platformUsage, "platform", balanceError)
         }
 
         // ③ 本地记账:balance 变化差值(与上次对比)
         val ledgerUsage = computeLedger(balance)
-        return BalanceResult(balance, ledgerUsage, if (ledgerUsage != null) "ledger" else "none", balanceError)
+        BalanceResult(balance, ledgerUsage, if (ledgerUsage != null) "ledger" else "none", balanceError)
     }
 
     private fun fetchPlatformUsage(token: String): UsageToday? {

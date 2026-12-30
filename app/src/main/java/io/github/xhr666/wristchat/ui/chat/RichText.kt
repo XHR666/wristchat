@@ -290,6 +290,7 @@ object RichText {
                     val outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                     val filterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                     Canvas(outBmp).drawBitmap(hiBmp, Rect(0, 0, hiW, hiH), Rect(0, 0, targetW, targetH), filterPaint)
+                    sharpenBitmapAlpha(outBmp)
                     val basePx = FormulaInk.baselinePx(hiIcon.box.height, hiSize, vPadHi, hiH, targetH)
                     FormulaBitmap(outBmp, basePx)
                 } finally {
@@ -320,6 +321,17 @@ object RichText {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /** 恢复 2x 双线性下采样后的笔画峰值不透明度，避免细笔画数字/字母与中括号上钩偏灰发虚。 */
+    private fun sharpenBitmapAlpha(bmp: Bitmap) {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return
+        val buf = IntArray(w * h)
+        bmp.getPixels(buf, 0, w, 0, 0, w, h)
+        FormulaInk.applyAlphaSharpen(buf)
+        bmp.setPixels(buf, 0, w, 0, 0, w, h)
     }
 
     /** 关闭小字号 TrueType hinting 并启用亚像素与线性文本标志，避免中括号 0.04em 细横钩被吞线。 */

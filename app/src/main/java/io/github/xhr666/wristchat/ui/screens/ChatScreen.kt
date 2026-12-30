@@ -82,6 +82,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     var showDetails by remember { mutableStateOf(false) }
     var newSessionAsk by remember { mutableStateOf(false) }
     var msgMenuTarget by remember { mutableStateOf<io.github.xhr666.wristchat.data.ChatMessage?>(null) }
+    var thinkViewer by remember { mutableStateOf<ThinkViewerData?>(null) }
     val currentPage = LocalCurrentPage.current
     val c = LocalWrist.current
 
@@ -169,42 +170,28 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
         },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val diameter = minOf(maxWidth.value, maxHeight.value)
-        val quickInset = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(diameter, 64f, 160f).coerceAtLeast(18f).dp
-        val barInset = io.github.xhr666.wristchat.ui.common.RoundInsets.bottomBarInset(diameter, 12f, 40f).dp
-        Column(Modifier.fillMaxSize()) {
-            if (quickPanel) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = quickInset, vertical = 3.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(c.surface)
-                        .border(1.dp, c.border, RoundedCornerShape(16.dp))
-                        // 限高 + 可滚动:快捷输入再多也不会占满屏幕
-                        .heightIn(max = 140.dp)
-                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                        .padding(vertical = 4.dp),
-                ) {
-                    quickInputs.forEachIndexed { i, q ->
-                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
-                        Text(q, color = c.text, fontSize = 13.sp, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { vm.useQuickInput(q); quickPanel = false }
-                                .padding(horizontal = 12.dp, vertical = 8.dp))
-                    }
-                    if (quickInputs.isEmpty()) Text("暂无快捷输入(设置里添加)", color = c.hint, fontSize = 12.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(12.dp))
-                }
-            }
+        val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+        val screenDiameter = minOf(cfg.screenWidthDp, cfg.screenHeightDp).toFloat()
+        val quickInset = io.github.xhr666.wristchat.ui.common.RoundInsets.barInset(screenDiameter, 64f, 160f).coerceAtLeast(18f).dp
+        val pillHeight = 32.dp
+        val pillBottom = 14.dp
+        val pillWidth = io.github.xhr666.wristchat.ui.common.RoundInsets.floatingPillWidth(
+            diameter = screenDiameter,
+            pillHeight = pillHeight.value,
+            bottomMargin = pillBottom.value,
+            safetyMargin = 5f,
+        ).dp
+        Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = LocalRoundBottom.current),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 18.dp,
+                    bottom = pillHeight + pillBottom + 16.dp,
+                ),
             ) {
                 itemsIndexed(
                     visibleReversed,
@@ -219,6 +206,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                         liveReason = if (m.ts == streamingTs && streamingTs != 0L) liveReason else null,
                         liveTool = if (m.ts == streamingTs && streamingTs != 0L) liveTool else null,
                         onLongPress = { msgMenuTarget = m },
+                        onOpenThink = { thinkViewer = it },
                     )
                 }
                 if (hiddenOlder > 0) {
@@ -241,44 +229,85 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                     }
                 }
             }
-            val tail = visibleReversed.firstOrNull()
-            if (!sending && tail != null && tail.role == "assistant" && tail.incomplete) {
-                Text("继续生成", color = c.accent, fontSize = 12.sp,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(c.surface)
-                        .border(1.dp, c.border, RoundedCornerShape(50))
-                        .clickable { vm.continueLast() }
-                        .padding(horizontal = 12.dp, vertical = 4.dp))
-            }
-            val draft by vm.draft.observeAsState("")
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = barInset, end = barInset, bottom = 12.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(c.surface)
-                    .border(1.dp, c.border, RoundedCornerShape(22.dp))
-                    .clickable { quickPanel = false; fullscreenInput = true }
-                    .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(draft.ifEmpty { "输入消息…" },
-                    color = if (draft.isBlank()) c.hint else c.text,
-                    fontSize = 13.sp, maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(6.dp))
-                Box(
+            if (quickPanel) {
+                Column(
                     Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(c.accent),
-                    contentAlignment = Alignment.Center,
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = quickInset, vertical = 3.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(c.surface.copy(alpha = 0.96f))
+                        .border(1.dp, c.border, RoundedCornerShape(16.dp))
+                        .heightIn(max = 140.dp)
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        .padding(vertical = 4.dp),
                 ) {
-                    Icon(Icons.Filled.Send, contentDescription = "输入消息", tint = Color.White, modifier = Modifier.size(13.dp))
+                    quickInputs.forEachIndexed { i, q ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
+                        Text(q, color = c.text, fontSize = 13.sp, maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { vm.useQuickInput(q); quickPanel = false }
+                                .padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                    if (quickInputs.isEmpty()) Text("暂无快捷输入(设置里添加)", color = c.hint, fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp))
+                }
+            }
+            val tail = visibleReversed.firstOrNull()
+            val draft by vm.draft.observeAsState("")
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = pillBottom),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (!sending && tail != null && tail.role == "assistant" && tail.incomplete) {
+                    Text(
+                        "继续生成",
+                        color = c.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .padding(bottom = 5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(c.surface.copy(alpha = 0.95f))
+                            .border(1.dp, c.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .clickable { vm.continueLast() }
+                            .padding(horizontal = 11.dp, vertical = 3.5.dp),
+                    )
+                }
+                Row(
+                    Modifier
+                        .width(pillWidth)
+                        .height(pillHeight)
+                        .clip(RoundedCornerShape(50))
+                        .background(c.surface.copy(alpha = 0.94f))
+                        .border(1.dp, c.border, RoundedCornerShape(50))
+                        .clickable { quickPanel = false; fullscreenInput = true }
+                        .padding(start = 11.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        draft.ifEmpty { "输入消息…" },
+                        color = if (draft.isBlank()) c.hint else c.text,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Box(
+                        Modifier
+                            .size(23.dp)
+                            .clip(CircleShape)
+                            .background(c.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Send, contentDescription = "输入消息", tint = Color.White, modifier = Modifier.size(12.dp))
+                    }
                 }
             }
         }
@@ -325,7 +354,55 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
             onCancel = { msgMenuTarget = null },
         )
     }
+    thinkViewer?.let { data ->
+        val segs = remember(data) {
+            io.github.xhr666.wristchat.data.ThinkText.pieces(data.reasoning, data.toolNote, data.citations)
+        }
+        CompactDialog(
+            title = data.title,
+            onDismiss = { thinkViewer = null },
+            confirmText = "复制",
+            onConfirm = {
+                val cm = screenCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                val full = if (segs.isEmpty()) data.reasoning else segs.joinToString("\n\n") { it.text }
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("reasoning", full))
+                android.widget.Toast.makeText(screenCtx, "已复制思考过程", android.widget.Toast.LENGTH_SHORT).show()
+                thinkViewer = null
+            },
+            dismissText = "关闭",
+        ) {
+            val scroll = LocalDialogScroll.current ?: rememberScrollState()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(scroll)
+                    .padding(top = 4.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (segs.isEmpty()) {
+                    Text(data.reasoning, color = c.text, fontSize = 12.5.sp, lineHeight = 18.sp)
+                } else {
+                    segs.forEach { seg ->
+                        Text(
+                            seg.text,
+                            color = if (seg.tool) c.accent else c.text,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
+
+data class ThinkViewerData(
+    val title: String,
+    val reasoning: String,
+    val toolNote: String,
+    val citations: String,
+)
 
 private fun detailsText(d: io.github.xhr666.wristchat.ui.chat.ConvDetails): String = buildString {
     append("消息数:${d.messageCount}\n")
@@ -351,6 +428,7 @@ fun MessageItem(
     liveReason: String? = null,
     liveTool: String? = null,
     onLongPress: (() -> Unit)? = null,
+    onOpenThink: ((ThinkViewerData) -> Unit)? = null,
 ) {
     val c = LocalWrist.current
     val isUser = m.role == "user"
@@ -373,7 +451,7 @@ fun MessageItem(
         val note = if (streaming && liveTool != null) liveTool else m.toolNote
         val body = io.github.xhr666.wristchat.data.StreamText.show(m.content, liveContent, streaming)
         if (!isUser && (reason.isNotBlank() || note.isNotBlank() || m.citations.isNotBlank())) {
-            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, listState, note, m.citations)
+            ThinkBlock(m.copy(reasoning = reason), streaming, thinkStartMs, note, m.citations, onOpenThink)
         }
         Box(
             Modifier
@@ -457,12 +535,11 @@ private fun ThinkBlock(
     m: io.github.xhr666.wristchat.data.ChatMessage,
     streaming: Boolean,
     thinkStartMs: Long,
-    listState: androidx.compose.foundation.lazy.LazyListState,
     toolNote: String,
     citations: String,
+    onOpenThink: ((ThinkViewerData) -> Unit)? = null,
 ) {
     val c = LocalWrist.current
-    var open by remember(m.ts) { mutableStateOf(false) }
     var wide by remember(m.ts) { mutableStateOf(false) }
     var follow by remember(m.ts) { mutableStateOf(true) }
     val scroll = androidx.compose.foundation.rememberScrollState()
@@ -476,13 +553,10 @@ private fun ThinkBlock(
     val seconds = if (streaming && thinkStartMs > 0L) {
         ((now - thinkStartMs).coerceAtLeast(0L)) / 1000L
     } else m.reasoningMs / 1000L
-    val scope = rememberCoroutineScope()
-    var headerY by remember { mutableFloatStateOf(Float.NaN) }
     val gate = remember {
         object : NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && scroll.value < scroll.maxValue - 8) follow = false
-                // 思考框到顶或到底后,剩下的滑动交给整页。
                 return Offset.Zero
             }
         }
@@ -495,53 +569,39 @@ private fun ThinkBlock(
     LaunchedEffect(m.reasoning, follow, streaming, wide) {
         if (streaming && follow) scroll.scrollTo(scroll.maxValue)
     }
+    val label = if (streaming) ThinkLabel.streaming(seconds) else ThinkLabel.done(seconds)
     Column(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
         val pillShape = RoundedCornerShape(10.dp)
         Row(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { headerY = it.positionInRoot().y }
                 .clip(pillShape)
                 .background(c.surface)
                 .border(0.8.dp, c.border, pillShape)
                 .clickable {
-                    if (streaming) {
+                    if (ThinkSheetMode.shouldOpenDialog(streaming)) {
+                        onOpenThink?.invoke(ThinkViewerData(label, m.reasoning, toolNote, citations))
+                    } else {
                         wide = !wide
                         if (wide) follow = true
-                    } else {
-                        val y0 = headerY
-                        open = !open
-                        scope.launch {
-                            var moved = false
-                            repeat(4) {
-                                androidx.compose.runtime.withFrameNanos { }
-                                val dy = ScrollAnchor.correction(ScrollAnchor.hold(y0, headerY), reverse = true)
-                                if (dy == 0f) {
-                                    if (moved) return@launch
-                                } else {
-                                    moved = true
-                                    listState.scroll { scrollBy(dy) }
-                                }
-                            }
-                        }
                     }
                 }
                 .padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (streaming) ThinkLabel.streaming(seconds) else ThinkLabel.done(seconds),
+                label,
                 color = c.hint, fontSize = 11.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
             Icon(
-                if (streaming || open) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
-                contentDescription = if (open) "收起思考" else "展开思考",
+                if (streaming && wide) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                contentDescription = if (streaming) "切换预览高度" else "查看思考过程",
                 tint = c.accent,
                 modifier = Modifier.size(16.dp),
             )
         }
-        if (streaming || open) {
+        if (streaming) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -559,7 +619,7 @@ private fun ThinkBlock(
                 Box(
                     Modifier
                         .weight(1f)
-                        .then(if (streaming) Modifier.height(if (wide) 200.dp else 72.dp) else Modifier.heightIn(max = 160.dp))
+                        .height(if (wide) 180.dp else 72.dp)
                         .nestedScroll(gate)
                         .verticalScroll(scroll),
                 ) {

@@ -218,6 +218,10 @@ fun RotaryList(listState: LazyListState, enabled: Boolean, sign: Int = 1) {
 object CenterFocusMath {
     const val SCALE_EPS = 0.002f
     const val ALPHA_EPS = 0.004f
+    const val POS_EPS = 1.5f
+
+    fun movedVertically(prevY: Float, nextY: Float): Boolean =
+        prevY.isNaN() || abs(nextY - prevY) > POS_EPS
 
     fun compute(
         centerY: Float,
@@ -244,12 +248,15 @@ object SwipeBackMath {
 fun Modifier.centerFocus(maxShrink: Float = 0.14f, maxDim: Float = 0.45f): Modifier {
     val scale = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
     val alpha = remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    val lastCy = remember { floatArrayOf(Float.NaN) }
     val density = LocalDensity.current
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
     val screenHpx = with(density) { cfg.screenHeightDp.dp.toPx() }
     return this
         .onGloballyPositioned { c ->
             val cy = c.positionInRoot().y + c.size.height / 2f
+            if (!CenterFocusMath.movedVertically(lastCy[0], cy)) return@onGloballyPositioned
+            lastCy[0] = cy
             val (ns, na) = CenterFocusMath.compute(cy, screenHpx, maxShrink, maxDim)
             if (CenterFocusMath.shouldUpdate(scale.floatValue, alpha.floatValue, ns, na)) {
                 scale.floatValue = ns

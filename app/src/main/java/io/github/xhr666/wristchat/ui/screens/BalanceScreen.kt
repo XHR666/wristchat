@@ -35,7 +35,8 @@ fun BalanceScreen(settings: SettingsStore) {
     val ui by vm.ui.observeAsState()
     val updated by vm.updatedAt.observeAsState("")
     val updatedMillis by vm.updatedAtMillis.observeAsState(0L)
-    var tick by remember { mutableStateOf(0L) }
+    val refreshing by vm.refreshing.observeAsState(false)
+    var tick by remember { mutableStateOf(System.currentTimeMillis()) }
     val listState = rememberLazyListState()
     val c = LocalWrist.current
 
@@ -82,9 +83,15 @@ fun BalanceScreen(settings: SettingsStore) {
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val ago = if (updatedMillis <= 0L) "" else {
-                        val sec = ((tick - updatedMillis) / 1000).coerceAtLeast(0)
-                        "更新于 $updated · ${sec}秒前"
+                    val ago = when {
+                        refreshing && updatedMillis <= 0L -> "正在更新…"
+                        updatedMillis <= 0L -> ""
+                        else -> {
+                            val sec = ((tick - updatedMillis) / 1000).coerceAtLeast(0)
+                            val timeStr = if (sec < 3600) "${sec}秒前" else "${sec / 3600}小时前"
+                            val suffix = if (refreshing) " · 更新中" else ""
+                            "更新于 $updated · $timeStr$suffix"
+                        }
                     }
                     if (ago.isNotEmpty()) {
                         Text(ago, color = c.hint, fontSize = 10.5.sp, textAlign = TextAlign.Center)

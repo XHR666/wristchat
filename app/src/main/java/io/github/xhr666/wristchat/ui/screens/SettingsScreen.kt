@@ -175,7 +175,7 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
                             updateRows(settings, dialogs)
                             aboutRows(dialogs)
                         }
-                        "logs" -> logRows { logPage = it }
+                        "logs" -> logRows(dialogs) { logPage = it }
                         "search" -> searchRows(settings, dialogs)
                         "sync" -> item { WCard("打开同步", "四位 PIN，只在同一局域网") { syncOpen = true } }
                         "models_prompts" -> modelsPromptsRows(settings, dialogs) { subPage = it }
@@ -680,10 +680,19 @@ private fun LazyListScope.backupRows(s: SettingsStore, vm: SettingsViewModel, d:
         val ctx = LocalContext.current
         val scope = rememberCoroutineScope()
         WCard("导出会话", "只含会话，不含密钥") {
-            scope.launch(Dispatchers.IO) {
-                val text = vm.sessionStore.exportBody()
-                val r = exportText(ctx, "sessions.json", text)
-                kotlinx.coroutines.withContext(Dispatchers.Main) { d.text("导出", r) }
+            val day = ExportTarget.todayDay()
+            val stamp = ExportTarget.nowStamp()
+            val absPath = ExportTarget.sessionsPath(day, stamp)
+            d.confirm(
+                "确认导出会话",
+                ExportTarget.confirmMessage(absPath, "全部会话（不含密钥）"),
+                ok = "导出",
+            ) {
+                scope.launch(Dispatchers.IO) {
+                    val text = vm.sessionStore.exportBody()
+                    val r = exportText(ctx, "sessions.json", text, day = day, stamp = stamp)
+                    kotlinx.coroutines.withContext(Dispatchers.Main) { d.text("导出结果", r) }
+                }
             }
         }
     }
@@ -965,7 +974,7 @@ private fun LazyListScope.aboutRows(d: DialogController) {
     }
 }
 
-private fun LazyListScope.logRows(openLog: (String) -> Unit) {
+private fun LazyListScope.logRows(d: DialogController, openLog: (String) -> Unit) {
     item { WCard("会话文件自检", "磁盘上有哪些会话、是否能解析") { openLog("sess") } }
     item { WCard("查看崩溃日志", "crash.log · 闪退堆栈") { openLog("crash") } }
     item { WCard("ANR/卡死日志", "anr.log · 界面卡死的主线程堆栈") { openLog("anr") } }
@@ -974,10 +983,19 @@ private fun LazyListScope.logRows(openLog: (String) -> Unit) {
         val scope = rememberCoroutineScope()
         val ctx = LocalContext.current
         WCard("导出日志到 Download", "Download/WristChat/ · 数据线可取出") {
-            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val r = exportLogs(ctx.applicationContext)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    android.widget.Toast.makeText(ctx, r, android.widget.Toast.LENGTH_LONG).show()
+            val day = ExportTarget.todayDay()
+            val stamp = ExportTarget.nowStamp()
+            val absDir = ExportTarget.logsDirPath(day)
+            d.confirm(
+                "确认导出日志",
+                ExportTarget.confirmMessage(absDir, "崩溃/ANR/运行日志与会话自检（共 4 个文件）"),
+                ok = "导出",
+            ) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val r = exportLogs(ctx.applicationContext, day = day, stamp = stamp)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        d.text("导出结果", r)
+                    }
                 }
             }
         }

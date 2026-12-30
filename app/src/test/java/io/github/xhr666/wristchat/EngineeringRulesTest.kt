@@ -2100,4 +2100,135 @@ class EngineeringRulesTest {
         assertEquals("当前", sr.badgeText(true))
         assertEquals("", sr.badgeText(false))
     }
+
+    @Test fun `X1 底部悬浮输入胶囊按圆屏内切几何完全落在圆内且不超界`() {
+        val ri = io.github.xhr666.wristchat.ui.common.RoundInsets
+        val d = 233f
+        val h = 32f
+        val bottomMargin = 14f
+        val safety = 5f
+        val w = ri.floatingPillWidth(d, h, bottomMargin, safety)
+        assertTrue("233dp 圆屏悬浮输入胶囊应有可用宽度: $w", w >= 96f)
+        assertTrue("悬浮输入胶囊宽度须严控防圆边切角: $w", w <= 136f)
+        // 独立解析圆方程验证胶囊圆弧最远点距圆心 <= R - safety
+        val r = d / 2f
+        val capR = h / 2f
+        val dx = (w / 2f - capR).coerceAtLeast(0f)
+        val dy = r - bottomMargin - capR
+        val furthest = kotlin.math.sqrt(dx * dx + dy * dy) + capR
+        assertTrue("胶囊圆弧最远点 $furthest 超出圆屏安全半径 ${r - safety}", furthest <= r - safety + 0.05f)
+
+        // 更大表盘可容纳更宽胶囊，非正屏径返回 0
+        val wBig = ri.floatingPillWidth(260f, h, bottomMargin, safety)
+        assertTrue("260dp 表盘胶囊宽度应大于 233dp: $wBig vs $w", wBig > w + 4f)
+        assertEquals(0f, ri.floatingPillWidth(0f, h, bottomMargin, safety), 0.001f)
+    }
+
+    @Test fun `X2 LaTeX 超采样锐化曲线恢复细笔画全亮对比度并保持透明背景零噪点`() {
+        val ink = io.github.xhr666.wristchat.ui.FormulaInk
+        assertEquals("纯透明背景必须严格保持 0", 0, ink.boostAlpha(0))
+        assertTrue("极低边缘噪点不得被过度拉亮: ${ink.boostAlpha(8)}", ink.boostAlpha(8) <= 14)
+        assertTrue("中灰细笔画(140)须明显提亮恢复清晰度: ${ink.boostAlpha(140)}", ink.boostAlpha(140) >= 210)
+        assertEquals("主干笔画(190)须恢复全亮 255", 255, ink.boostAlpha(190))
+        assertEquals(255, ink.boostAlpha(255))
+        for (a in 1..255) {
+            assertTrue("锐化曲线必须单调非递减: a=$a", ink.boostAlpha(a) >= ink.boostAlpha(a - 1))
+        }
+
+        // 批量像素处理仅强化 Alpha 通道，保留白字与彩字原始 RGB
+        val pixels = intArrayOf(0x00FFFFFF, 0x8CFFFFFF.toInt(), 0xBEFF4040.toInt())
+        ink.applyAlphaSharpen(pixels)
+        assertEquals(0x00FFFFFF, pixels[0])
+        assertEquals(0xFFFFFF, pixels[1] and 0x00FFFFFF)
+        assertTrue("像素[1] Alpha 应被提亮", (pixels[1] ushr 24) >= 210)
+        assertEquals(0xFF4040, pixels[2] and 0x00FFFFFF)
+        assertEquals(255, pixels[2] ushr 24)
+    }
+
+    @Test fun `X3 会话摘要前缀快读仅凭截断头部解析且文件元信息缓存命中与失效准确`() {
+        val truncatedHead = """{"id":"s99","title":"三角形\"周长\"","createdAt":1700000000000,"updatedAt":1700000009000,"msgCount":42,"totalTokens":8000,"totalCost":0.2345,"messages":"[{\"role\":\"user\",\"content\":\"很长的截断内容"""
+        val brief = io.github.xhr666.wristchat.data.SessionStore.parseBriefHeaderPrefix(truncatedHead)
+        assertNotNull("仅凭截断的前 2KB 头部也必须解析出完整摘要", brief)
+        assertEquals("s99", brief!!.id)
+        assertEquals("三角形\"周长\"", brief.title)
+        assertEquals(42, brief.msgCount)
+        assertEquals(1700000009000L, brief.updatedAt)
+        assertEquals(0.2345, brief.totalCost, 0.0001)
+
+        val legacyHead = """{"id":"old1","title":"旧会话","updatedAt":1000,"messages":"[TRUNCATED"""
+        assertNull("无 msgCount 头的旧格式前缀必须返回 null 交完整解析兜底",
+            io.github.xhr666.wristchat.data.SessionStore.parseBriefHeaderPrefix(legacyHead))
+
+        val cache = io.github.xhr666.wristchat.data.SessionBriefCache()
+        var reads = 0
+        val b1 = cache.getOrLoad("a.json", mtime = 100L, length = 500L) {
+            reads++
+            io.github.xhr666.wristchat.data.SessionStore.SessionBrief("a", "一", 100L, 0.1, 2)
+        }
+        val b2 = cache.getOrLoad("a.json", mtime = 100L, length = 500L) {
+            reads++
+            io.github.xhr666.wristchat.data.SessionStore.SessionBrief("a", "二", 100L, 0.2, 3)
+        }
+        assertEquals("mtime 与长度未变时必须命中缓存不重复读盘", 1, reads)
+        assertEquals(b1, b2)
+        val b3 = cache.getOrLoad("a.json", mtime = 200L, length = 600L) {
+            reads++
+            io.github.xhr666.wristchat.data.SessionStore.SessionBrief("a", "改后", 200L, 0.3, 4)
+        }
+        assertEquals("文件变更后必须重新读取并刷新缓存", 2, reads)
+        assertEquals("改后", b3!!.title)
+    }
+
+    @Test fun `X4 余额快照序列化往返无损支持冷启动秒显且兼容损坏缓存`() {
+        val snap = io.github.xhr666.wristchat.ui.balance.BalanceSnapshot(
+            providerId = "deepseek",
+            isAvailable = true,
+            currency = "CNY",
+            totalBalance = "42.85",
+            grantedBalance = "2.00",
+            toppedUpBalance = "40.85",
+            todayUsageAmount = 0.1234,
+            todayTokens = 98765L,
+            usageSource = "platform",
+            appTotalCost = 1.5678,
+            updatedAtText = "22:30:15",
+            updatedAtMillis = 1798641015000L,
+        )
+        val encoded = io.github.xhr666.wristchat.ui.balance.BalanceSnapshot.encode(snap)
+        assertFalse("快照绝不能包含密钥字段", encoded.contains("apiKey") || encoded.contains("platformToken"))
+        val decoded = io.github.xhr666.wristchat.ui.balance.BalanceSnapshot.decode(encoded)
+        assertEquals(snap, decoded)
+        assertNull(io.github.xhr666.wristchat.ui.balance.BalanceSnapshot.decode(""))
+        assertNull(io.github.xhr666.wristchat.ui.balance.BalanceSnapshot.decode("{not-json"))
+    }
+
+    @Test fun `X5 导出绝对路径格式化与确认弹窗文案包含完整存储路径及正确文件名`() {
+        val t = io.github.xhr666.wristchat.ui.screens.ExportTarget
+        assertEquals("Download/WristChat/2026-12-30", t.relativeDir("2026-12-30"))
+        assertEquals(
+            "/storage/emulated/0/Download/WristChat/2026-12-30/230501-sessions.json",
+            t.sessionsPath("2026-12-30", "230501"),
+        )
+        assertEquals(
+            "/storage/emulated/0/Download/WristChat/2026-12-30/",
+            t.logsDirPath("2026-12-30"),
+        )
+        val msg = t.confirmMessage(
+            absPath = t.sessionsPath("2026-12-30", "230501"),
+            summary = "全部会话（不含密钥）",
+        )
+        assertTrue("确认文案必须包含完整绝对路径: $msg",
+            msg.contains("/storage/emulated/0/Download/WristChat/2026-12-30/230501-sessions.json"))
+        assertTrue("确认文案必须说明导出内容: $msg", msg.contains("全部会话"))
+    }
+
+    @Test fun `X6 思考完成态走独立弹窗不引起列表跳动且中焦点纵坐标早退防横滑空跑`() {
+        assertTrue("已完成思考点击必须打开独立阅读弹窗", io.github.xhr666.wristchat.ui.ThinkSheetMode.shouldOpenDialog(streaming = false))
+        assertFalse("流式生成中保留消息内实时预览", io.github.xhr666.wristchat.ui.ThinkSheetMode.shouldOpenDialog(streaming = true))
+
+        val cf = io.github.xhr666.wristchat.ui.CenterFocusMath
+        assertTrue("首次未知纵坐标必须参与计算", cf.movedVertically(Float.NaN, 200f))
+        assertFalse("水平翻页纵坐标不变或亚像素抖动时直接早退", cf.movedVertically(200f, 200.4f))
+        assertTrue("竖向滚动纵坐标变化超过阈值时触发更新", cf.movedVertically(200f, 203f))
+    }
 }

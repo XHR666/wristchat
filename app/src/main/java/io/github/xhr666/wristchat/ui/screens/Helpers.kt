@@ -96,37 +96,67 @@ fun queryName(ctx: Context, uri: Uri): String? = runCatching {
 
 fun licenseText(): String = LICENSE_TEXT
 
-fun exportText(ctx: Context, name: String, text: String): String {
+/** 导出目标路径规范：确认弹窗展示的绝对路径与 MediaStore 写入的相对目录共享同一套生成规则。 */
+object ExportTarget {
+    const val PUBLIC_ROOT = "/storage/emulated/0"
+
+    fun todayDay(): String = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+    fun nowStamp(): String = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+
+    fun relativeDir(day: String): String = "Download/WristChat/$day"
+
+    fun sessionsFileName(stamp: String): String = "$stamp-sessions.json"
+
+    fun sessionsPath(day: String, stamp: String): String =
+        "$PUBLIC_ROOT/${relativeDir(day)}/${sessionsFileName(stamp)}"
+
+    fun logsDirPath(day: String): String =
+        "$PUBLIC_ROOT/${relativeDir(day)}/"
+
+    fun confirmMessage(absPath: String, summary: String): String =
+        "即将导出$summary 到以下路径：\n$absPath\n\n确认继续导出？"
+}
+
+fun exportText(
+    ctx: Context,
+    name: String,
+    text: String,
+    day: String = ExportTarget.todayDay(),
+    stamp: String = ExportTarget.nowStamp(),
+): String {
     return try {
-        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-        val stamp = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+        val rel = ExportTarget.relativeDir(day)
+        val fileName = "$stamp-$name"
         val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$stamp-$name")
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json")
-            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/WristChat/$day")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, rel)
         }
         val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: return "导出失败"
         ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        "已导出到 Download/WristChat/$day/"
+        "已导出到：\n${ExportTarget.PUBLIC_ROOT}/$rel/$fileName"
     } catch (e: Exception) {
         "导出失败"
     }
 }
 
 /**
- * 导出三个日志到公共 Download/WristChat/<当天日期>/<时间>-*.log
+ * 导出日志与会话自检到公共 Download/WristChat/<当天日期>/<时间>-*.txt
  * 上限 50 个文件:超出后删除最久的一个
  */
-fun exportLogs(ctx: Context): String {
+fun exportLogs(
+    ctx: Context,
+    day: String = ExportTarget.todayDay(),
+    stamp: String = ExportTarget.nowStamp(),
+): String {
     val app = ctx.applicationContext as? io.github.xhr666.wristchat.WristChatApp ?: return "导出失败:上下文异常"
-    val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
-    val stamp = java.text.SimpleDateFormat("HHmmss", java.util.Locale.US).format(java.util.Date())
+    val rel = ExportTarget.relativeDir(day)
     val items = listOf(
         "crash.log" to app.crashLogText(),
         "anr.log" to app.anrLogText(),
         "app.log" to io.github.xhr666.wristchat.data.AppLog.read(),
-        "sessions-check.txt" to sessionSelfCheck(ctx),   // 会话自检也一起保存
+        "sessions-check.txt" to sessionSelfCheck(ctx),
     )
     return try {
         val resolver = ctx.contentResolver
@@ -135,14 +165,14 @@ fun exportLogs(ctx: Context): String {
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "$stamp-$name.txt")
                 put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Download/WristChat/$day")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, rel)
             }
             val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: continue
             resolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
             n++
         }
         val removed = trimOldExports(ctx, keep = 50)
-        "已导出 $n 个日志到 Download/WristChat/$day/" + if (removed > 0) "(清理了 $removed 个旧日志)" else ""
+        "已导出 $n 个文件到：\n${ExportTarget.logsDirPath(day)}" + if (removed > 0) "\n(已清理 $removed 个旧文件)" else ""
     } catch (e: Exception) { "导出失败:${e.message}" }
 }
 

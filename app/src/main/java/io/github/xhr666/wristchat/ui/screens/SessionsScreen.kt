@@ -33,7 +33,7 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
     val c = LocalWrist.current
 
     LaunchedEffect(currentPage) {
-        if (currentPage == 0) { kotlinx.coroutines.delay(200); vm.refreshSessions() }
+        if (currentPage == 0) vm.refreshSessions()
     }
     var actionTarget by remember { mutableStateOf<SessionStore.SessionBrief?>(null) }
     var renameTarget by remember { mutableStateOf<SessionStore.SessionBrief?>(null) }

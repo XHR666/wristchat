@@ -133,12 +133,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 _title.value = s.title
                 refreshDetails()
             }
+            // 当前会话就绪后立刻按 2KB 头部前缀预填会话摘要，滑入负一屏零等待
+            _sessions.postValue(sessionStore.briefs())
         }
-        // 技能扫描和全量会话列表再晚一点,避开冷启动后第一次左右滑。
+        // 技能目录扫描延后，避开冷启动首帧与首次滑页
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            kotlinx.coroutines.delay(4000)
+            kotlinx.coroutines.delay(2500)
             SkillStoreProviderInject.refresh(skillStore)
-            refreshSessions()
         }
     }
 
