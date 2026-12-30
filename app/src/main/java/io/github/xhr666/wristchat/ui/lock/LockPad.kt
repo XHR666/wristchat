@@ -4,6 +4,13 @@ package io.github.xhr666.wristchat.ui.lock
 object LockPad {
     fun keyDp(diameter: Float): Float = (diameter * 0.128f).coerceIn(26f, 32f)
 
+    /** 返回每个 PIN 指示位是否已输入：已输入位为 true（实心），未输入位为 false（空心）。 */
+    fun pinSlots(enteredCount: Int, total: Int = 4): List<Boolean> {
+        val n = total.coerceAtLeast(1)
+        val filled = enteredCount.coerceIn(0, n)
+        return List(n) { it < filled }
+    }
+
     fun fits(diameter: Float): Boolean {
         val key = keyDp(diameter)
         val pad = diameter * 0.04f

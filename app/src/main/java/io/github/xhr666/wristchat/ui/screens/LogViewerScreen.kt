@@ -3,6 +3,8 @@ package io.github.xhr666.wristchat.ui.screens
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -59,7 +61,7 @@ fun LogViewerScreen(title: String, load: suspend () -> String, onBack: () -> Uni
 
     SwipeBackContainer(onBack = onBack) {
     ScreenScaffold(title = title,
-        actions = { SmallAction("‹") { onBack() } },
+        actions = { SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { onBack() } },
         onHeaderSwipeBack = onBack,
         scrollIndicator = listState) {
         val t = text

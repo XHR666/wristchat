@@ -1,11 +1,12 @@
 package io.github.xhr666.wristchat.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
@@ -21,7 +22,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 负一屏:会话列表(AI 标题),点击打开聊天;只持摘要,不占内存 */
+/** 负一屏:会话列表(AI 标题),点击打开聊天;长按打开带明确图标的动作菜单 */
 @Composable
 fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () -> Unit) {
     val sessions by vm.sessions.observeAsState(emptyList())
@@ -31,8 +32,6 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
     val listState = rememberLazyListState()
     val c = LocalWrist.current
 
-    // 每次进入负一屏都刷新(IO 线程解析,避免卡顿)
-    // 进入负一屏就刷新(也监听会话变化:发送/新建后立刻反映)
     LaunchedEffect(currentPage) {
         if (currentPage == 0) { kotlinx.coroutines.delay(200); vm.refreshSessions() }
     }
@@ -43,7 +42,13 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
     ScreenScaffold(
         title = if (sessions.isEmpty()) "会话" else "会话(${sessions.size})",
         showTimeAlways = true,
-        actions = { SmallAction("⟳") { vm.refreshSessions() } },
+        actions = {
+            SmallIconAction(Icons.Filled.Add, "新建会话") {
+                vm.newSession()
+                onOpenChat()
+            }
+            SmallIconAction(Icons.Filled.Refresh, "刷新会话") { vm.refreshSessions() }
+        },
         scrollIndicator = listState,
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -54,27 +59,35 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
                     .padding(horizontal = 20.dp),
                 contentPadding = PaddingValues(
                     top = LocalListCenterPad.current,
-                    bottom = LocalListBottomPad.current),
+                    bottom = LocalListBottomPad.current,
+                ),
             ) {
                 itemsIndexed(sessions, key = { _, s -> s.id }) { _, s ->
+                    val isCur = SessionRowState.isCurrent(s.id, currentId)
                     WCard(
-                            title = s.title.ifBlank { "新会话" },
-                            value = sub(s),
-                            onClick = {
-                                vm.setCurrentSession(s.id)
-                                onOpenChat()
-                            },
+                        title = s.title.ifBlank { "新会话" },
+                        value = sub(s),
+                        selected = isCur,
+                        badge = SessionRowState.badgeText(isCur),
+                        showChevron = true,
+                        onClick = {
+                            vm.setCurrentSession(s.id)
+                            onOpenChat()
+                        },
                         onLongClick = { actionTarget = s },
                     )
                 }
                 item { Spacer(Modifier.height(4.dp)) }
             }
-            // 提示(居中于列表区,避开底部圆边)
             if (sessions.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
-                    Text("暂无会话\n去聊天页开始第一段对话\n(可点右上角 ⟳ 刷新)", color = c.hint, fontSize = 12.sp,
+                    Text(
+                        "暂无会话\n点右上角 ＋ 新建或回聊天页提问",
+                        color = c.hint,
+                        fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 30.dp))
+                        modifier = Modifier.padding(bottom = 30.dp),
+                    )
                 }
             }
         }
@@ -82,10 +95,10 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
     }
 
     actionTarget?.let { s ->
-        WChoice(
+        val actions = remember { UiActions.sessionMenuItems() }
+        WActionSheet(
             title = s.title.ifBlank { "新会话" }.take(12),
-            items = listOf("重命名", "删除会话"),
-            checked = -1,
+            items = actions,
             onPick = { idx ->
                 actionTarget = null
                 if (idx == 0) renameTarget = s else deleteTarget = s
@@ -107,9 +120,14 @@ fun SessionsScreen(settings: SettingsStore, vm: ChatViewModel, onOpenChat: () ->
         )
     }
     deleteTarget?.let { s ->
-        WConfirm("删除会话", "删除「${s.title.take(14)}」?不可恢复",
-            okText = "删除", onOk = { vm.deleteSession(s.id); deleteTarget = null },
-            onCancel = { deleteTarget = null })
+        WConfirm(
+            title = "删除会话",
+            message = "删除「${s.title.take(14)}」?不可恢复",
+            okText = "删除",
+            danger = true,
+            onOk = { vm.deleteSession(s.id); deleteTarget = null },
+            onCancel = { deleteTarget = null },
+        )
     }
 }
 

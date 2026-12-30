@@ -6,12 +6,17 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -124,8 +129,8 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
         ScreenScaffold(
             title = "相册" + if (sizeInfo.isNotEmpty()) " · $sizeInfo" else "",
             actions = {
-                SmallAction("⟳") { nonce++ }
-                SmallAction("‹") { onBack() }
+                SmallIconAction(Icons.Filled.Refresh, "刷新相册") { nonce++ }
+                SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { onBack() }
             },
             onHeaderSwipeBack = onBack,
         ) {
@@ -143,7 +148,7 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
                     Text("需要「读取照片」权限才能显示手表里的截图/照片", color = c.hint, fontSize = 11.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
-                    SmallAction("去授权") { permLauncher.launch(permName) }
+                    SmallPillAction("去授权", accent = true) { permLauncher.launch(permName) }
                 }
             } else if (items.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
@@ -181,7 +186,7 @@ fun GalleryScreen(onPickMany: (List<GalleryItem>) -> Unit, onBack: () -> Unit) {
                         Modifier.fillMaxWidth().padding(bottom = 14.dp, top = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        SmallAction("完成(${selected.size})") { onPickMany(selected.toList()) }
+                        SmallPillAction("完成(${selected.size})", accent = true) { onPickMany(selected.toList()) }
                     }
                 }
             }
@@ -212,6 +217,7 @@ private fun GalleryCell(item: GalleryItem, c: WristColors, selected: Boolean, or
             .aspectRatio(1f)
             .clip(RoundedCornerShape(10.dp))
             .background(c.surface)
+            .border(if (selected) 2.dp else 0.8.dp, if (selected) c.accent else c.border, RoundedCornerShape(10.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -223,9 +229,19 @@ private fun GalleryCell(item: GalleryItem, c: WristColors, selected: Boolean, or
             Text("…", color = c.hint, fontSize = 12.sp)
         }
         if (selected) {
-            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x66000000)))
-            Text("$order", color = androidx.compose.ui.graphics.Color.White, fontSize = 14.sp,
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp))
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0x52000000)))
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(c.accent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("$order", color = androidx.compose.ui.graphics.Color.White, fontSize = 11.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
         }
     }
 }

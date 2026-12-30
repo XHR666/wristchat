@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -14,19 +15,25 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,19 +70,32 @@ fun SettingsMenuScreen(settings: SettingsStore) {
         // 菜单常驻组合:分类页右滑返回时下面露出的就是它(不再黑屏)
         ScreenScaffold(title = "设置", showTimeAlways = true,
             scrollIndicator = if (openCat == null && !sponsorOpen) listState else null) {
+            val c = LocalWrist.current
             Column(Modifier.fillMaxSize()) {
                 if (warn) Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 26.dp, vertical = 4.dp)
-                        .background(Color(0xFF3D2E14), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        .padding(horizontal = 24.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(c.warningBg)
+                        .border(1.dp, c.warning.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
+                        .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("会话内容占用过多，建议清理", color = Color(0xFFFFD9A0), fontSize = 11.5.sp,
-                        modifier = Modifier.weight(1f), maxLines = 2)
-                    Text("✕", color = Color(0xFFFFD9A0), fontSize = 13.sp,
-                        modifier = Modifier.clickable { vm.dismissStorageWarn() }.padding(6.dp))
+                    Icon(Icons.Filled.Warning, contentDescription = null, tint = c.warning, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("会话内容占用过多，建议清理", color = c.warning, fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 2)
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "关闭提示",
+                        tint = c.warning,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { vm.dismissStorageWarn() }
+                            .padding(4.dp)
+                            .size(14.dp),
+                    )
                 }
                 LazyColumn(state = listState,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -88,11 +108,14 @@ fun SettingsMenuScreen(settings: SettingsStore) {
                     items(CATS.size) { i ->
                         when (val row = CATS[i]) {
                             is SettingsCatalog.Row.Head -> Text(
-                                row.title, color = LocalWrist.current.hint, fontSize = 11.sp,
+                                row.title,
+                                color = c.hint,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 10.dp, bottom = 2.dp),
+                                modifier = Modifier.fillMaxWidth().centerFocus().padding(top = 10.dp, bottom = 3.dp),
                             )
-                            is SettingsCatalog.Row.Entry -> WCard(row.title, row.desc) {
+                            is SettingsCatalog.Row.Entry -> WCard(row.title, row.desc, showChevron = true) {
                                 if (row.key == "sponsor") sponsorOpen = true else openCat = row.key
                             }
                         }
@@ -131,7 +154,7 @@ fun CategoryScreen(settings: SettingsStore, vm: SettingsViewModel, cat: String, 
         // 分类页本体:右滑跟手退出时,下面露出的是设置菜单(由上层组合提供)
         SwipeBackContainer(onBack = onBack) {
             ScreenScaffold(title = CAT_TITLE[cat] ?: "设置",
-                actions = { SmallAction("‹") { onBack() } },
+                actions = { SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { onBack() } },
                 onHeaderSwipeBack = onBack,
                 scrollIndicator = if (!syncOpen && logPage == null) listState else null) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
@@ -227,11 +250,11 @@ private fun editMaxTokens(s: SettingsStore, d: DialogController) {
 }
 
 private fun LazyListScope.prefRows(openSub: (String) -> Unit) {
-    item { WCard("主题", "浅色 / 深色 / AMOLED") { openSub("pref_theme") } }
-    item { WCard("通知", "更新提醒 / 回复完成") { openSub("pref_notify") } }
-    item { WCard("常规", "思考 / 参数 / 输入") { openSub("pref_general") } }
-    item { WCard("界面", "消息显示 / 字体 / 代码块") { openSub("pref_ui") } }
-    item { WCard("网络", "User-Agent / 超时") { openSub("pref_net") } }
+    item { WCard("主题", "浅色 / 深色 / AMOLED", showChevron = true) { openSub("pref_theme") } }
+    item { WCard("通知", "更新提醒 / 回复完成", showChevron = true) { openSub("pref_notify") } }
+    item { WCard("常规", "思考 / 参数 / 输入", showChevron = true) { openSub("pref_general") } }
+    item { WCard("界面", "消息显示 / 字体 / 代码块", showChevron = true) { openSub("pref_ui") } }
+    item { WCard("网络", "User-Agent / 超时", showChevron = true) { openSub("pref_net") } }
 }
 
 private fun LazyListScope.uiPrefRows(s: SettingsStore, d: DialogController) {
@@ -384,9 +407,9 @@ private fun LazyListScope.searchRows(s: SettingsStore, d: DialogController) {
 /** 默认模型与提示词:两个入口 */
 private fun LazyListScope.modelsPromptsRows(s: SettingsStore, d: DialogController, openSub: (String) -> Unit) {
     s.rev
-    item { WCard("默认模型", "聊天 / 快速 / 标题 / 翻译 / OCR / 压缩") { openSub("mp_models") } }
-    item { WCard("模型参数", "思考 / 温度 / 输出长度") { openSub("pref_model") } }
-    item { WCard("提示词", "系统提示词 / 翻译 / 标题 / OCR / 压缩") { openSub("mp_prompts") } }
+    item { WCard("默认模型", "聊天 / 快速 / 标题 / 翻译 / OCR / 压缩", showChevron = true) { openSub("mp_models") } }
+    item { WCard("模型参数", "思考 / 温度 / 输出长度", showChevron = true) { openSub("pref_model") } }
+    item { WCard("提示词", "系统提示词 / 翻译 / 标题 / OCR / 压缩", showChevron = true) { openSub("mp_prompts") } }
     item { WCard("说明", "每类任务各用一个模型;提示词里的 {变量} 会被自动替换") }
 }
 
@@ -684,8 +707,8 @@ private fun LazyListScope.storageRows(s: SettingsStore, vm: SettingsViewModel, d
         }
     }
     item { val scope = rememberCoroutineScope()
-        WCard("清理全部数据", "会话/记忆/技能/设置") {
-            d.confirm("清理全部数据", "将删除所有会话、记忆、技能和设置(不可恢复)", countdown = 5) {
+        WCard("清理全部数据", "会话/记忆/技能/设置", danger = true) {
+            d.confirm("清理全部数据", "将删除所有会话、记忆、技能和设置(不可恢复)", countdown = 5, danger = true) {
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     val freed = vm.clearAllData()
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { d.text("结果", "已释放 ${vm.human(freed)}") }
@@ -985,14 +1008,28 @@ private fun MemoryDialog(vm: SettingsViewModel, onClose: () -> Unit) {
         val scroll = LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()
         when {
             deleting && focus != null -> Column(Modifier.verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp)) {
-                Text(focus!!.content, color = c.text, fontSize = 13.sp)
-                Text("删除记忆", color = c.accent, fontSize = 15.sp,
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        val id = focus!!.id
-                        focus = null
-                        deleting = false
-                        scope.launch(Dispatchers.IO) { vm.deleteMemory(id) }
-                    }.padding(vertical = 10.dp))
+                Text(focus!!.content, color = c.text, fontSize = 13.sp, lineHeight = 18.sp)
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.danger.copy(alpha = 0.14f))
+                        .border(1.dp, c.danger.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            val id = focus!!.id
+                            focus = null
+                            deleting = false
+                            scope.launch(Dispatchers.IO) { vm.deleteMemory(id) }
+                        }
+                        .padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, tint = c.danger, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("删除记忆", color = c.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
             }
             focus != null -> Text(focus!!.content, color = c.text, fontSize = 13.sp,
                 modifier = Modifier.verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp))
@@ -1025,7 +1062,7 @@ private fun SponsorPage(onBack: () -> Unit) {
     val scroll = androidx.compose.foundation.rememberScrollState()
     RotaryScroll(scroll, enabled = RotaryGate.listen(LocalCurrentPage.current == 3, false))
     SwipeBackContainer(onBack = onBack) {
-        ScreenScaffold(title = "赞助", actions = { SmallAction("‹") { onBack() } }, onHeaderSwipeBack = onBack) {
+        ScreenScaffold(title = "赞助", actions = { SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { onBack() } }, onHeaderSwipeBack = onBack) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll)
                     .padding(start = 28.dp, end = 28.dp, top = 12.dp, bottom = LocalListBottomPad.current),
@@ -1038,7 +1075,11 @@ private fun SponsorPage(onBack: () -> Unit) {
                     androidx.compose.foundation.Image(
                         bitmap = bmp.asImageBitmap(),
                         contentDescription = "爱发电二维码",
-                        modifier = Modifier.size(116.dp),
+                        modifier = Modifier
+                            .size(116.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White)
+                            .padding(4.dp),
                     )
                 } ?: Box(Modifier.size(116.dp), contentAlignment = Alignment.Center) {
                     Text("生成中…", color = c.hint, fontSize = 11.sp)
@@ -1051,11 +1092,12 @@ private fun SponsorPage(onBack: () -> Unit) {
                         }.onFailure { dialogs.text("无法打开", "当前设备未安装浏览器") }
                     }
                 })
-                Text("复制链接", color = c.accent, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp).clickable {
+                Spacer(Modifier.height(10.dp))
+                SmallPillAction("复制链接", accent = true) {
                     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("afdian", url))
                     android.widget.Toast.makeText(ctx, "已复制", android.widget.Toast.LENGTH_SHORT).show()
-                })
+                }
             }
         }
     }

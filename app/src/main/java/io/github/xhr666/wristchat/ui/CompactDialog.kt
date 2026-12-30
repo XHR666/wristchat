@@ -9,6 +9,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,7 +26,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cc.star0.wear.lib.cnwearoverlay.runtime.CnWearOverlay
 import io.github.xhr666.wristchat.ui.common.RoundInsets
-import kotlinx.coroutines.launch
 
 val LocalDialogScroll = staticCompositionLocalOf<androidx.compose.foundation.ScrollState?> { null }
 
@@ -37,6 +39,7 @@ fun CompactDialog(
     onDismiss: () -> Unit,
     confirmText: String? = null,
     confirmEnabled: Boolean = true,
+    confirmDanger: Boolean = false,
     onConfirm: (() -> Unit)? = null,
     dismissText: String? = null,
     onDismissButton: (() -> Unit)? = null,
@@ -142,6 +145,7 @@ fun CompactDialog(
                     CompositionLocalProvider(LocalDialogScroll provides scroll) { content() }
                 }
                 if (hasActions) {
+                    val confirmTint = if (confirmDanger) c.danger else c.accent
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -167,15 +171,15 @@ fun CompactDialog(
                         if (confirmText != null) {
                             Text(
                                 confirmText,
-                                color = if (confirmEnabled) c.accent else c.hint,
+                                color = if (confirmEnabled) confirmTint else c.hint,
                                 fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (confirmEnabled) c.accent.copy(alpha = 0.16f) else c.surface)
-                                    .border(1.dp, if (confirmEnabled) c.accent.copy(alpha = 0.55f) else c.border, RoundedCornerShape(50))
+                                    .background(if (confirmEnabled) confirmTint.copy(alpha = 0.16f) else c.surface)
+                                    .border(1.dp, if (confirmEnabled) confirmTint.copy(alpha = 0.55f) else c.border, RoundedCornerShape(50))
                                     .clickable(enabled = confirmEnabled) { onConfirm?.invoke() }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                             )
@@ -197,23 +201,114 @@ fun CompactDialog(
     }
 }
 
+/** 单选列表行：选中项用矢量勾选徽章 + 高亮底色，未选项用细环指示；非单选模式不显示单选符号。 */
 @Composable
 fun CompactRows(items: List<String>, checked: Int? = null, onPick: (Int) -> Unit) {
     val c = LocalWrist.current
     val scroll = LocalDialogScroll.current ?: rememberScrollState()
-    Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(top = 4.dp, bottom = 20.dp)) {
+    val radioMode = checked != null && checked >= 0
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(scroll)
+            .padding(top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         items.forEachIndexed { i, s ->
-            if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
-            Text(
-                (if (checked != null && i == checked) "● " else if (checked != null) "○ " else "") + s,
-                color = if (checked != null && i == checked) c.accent else c.text,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
+            val selected = radioMode && i == checked
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
                     .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (selected) c.accent.copy(alpha = 0.15f) else c.surface)
+                    .border(1.dp, if (selected) c.accent.copy(alpha = 0.55f) else c.border, shape)
                     .clickable { onPick(i) }
-                    .padding(vertical = 8.dp),
-            )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (radioMode) {
+                    if (selected) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = c.accent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .size(14.dp)
+                                .border(1.5.dp, c.hint.copy(alpha = 0.55f), CircleShape),
+                        )
+                    }
+                    Spacer(Modifier.width(9.dp))
+                }
+                Text(
+                    s,
+                    color = if (selected) c.accent else c.text,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = if (radioMode) TextAlign.Start else TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** 语义动作菜单行：每项带明确矢量图标徽章，危险操作以语义危险色突出。 */
+@Composable
+fun ActionRows(items: List<ActionItem>, onPick: (Int) -> Unit) {
+    val c = LocalWrist.current
+    val scroll = LocalDialogScroll.current ?: rememberScrollState()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(scroll)
+            .padding(top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        items.forEachIndexed { i, item ->
+            val tint = if (item.danger) c.danger else c.accent
+            val shape = RoundedCornerShape(13.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(if (item.danger) c.danger.copy(alpha = 0.10f) else c.surface)
+                    .border(1.dp, if (item.danger) c.danger.copy(alpha = 0.45f) else c.border, shape)
+                    .clickable { onPick(i) }
+                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(tint.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        SettingGlyph.actionIcon(item.glyph),
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    item.label,
+                    color = if (item.danger) c.danger else c.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }

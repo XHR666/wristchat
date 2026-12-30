@@ -6,12 +6,18 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -28,7 +34,8 @@ import io.github.xhr666.wristchat.ui.LocalCurrentPage
 import io.github.xhr666.wristchat.ui.LocalWrist
 import io.github.xhr666.wristchat.ui.RotaryGate
 import io.github.xhr666.wristchat.ui.RotaryScroll
-import io.github.xhr666.wristchat.ui.SmallAction
+import io.github.xhr666.wristchat.ui.SmallIconAction
+import io.github.xhr666.wristchat.ui.SmallPillAction
 import io.github.xhr666.wristchat.ui.common.QrUtil
 import io.github.xhr666.wristchat.ui.settings.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
@@ -172,11 +179,11 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
             Modifier.fillMaxWidth().height(36.dp).padding(horizontal = headerInset + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SmallAction("‹") { onClose() }
+            SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { onClose() }
             Text("手机同步", color = c.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-            SmallAction("⟳") { refreshNonce++ }
+            SmallIconAction(Icons.Filled.Refresh, "刷新地址") { refreshNonce++ }
         }
         Spacer(Modifier.height(6.dp))
         Column(
@@ -185,7 +192,7 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
         ) {
             Text(
                 if (hitCount > 0) "已收到手机连接($hitCount 次)" else status,
-                color = if (hitCount > 0) c.accent else c.hint,
+                color = if (hitCount > 0) c.success else c.hint,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
             )
@@ -195,7 +202,9 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
                     modifier = Modifier
                         .size(148.dp)
                         .padding(6.dp)
-                        .background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White)
+                        .border(1.dp, c.border, RoundedCornerShape(12.dp))
                         .padding(8.dp),
                 )
             }
@@ -207,23 +216,35 @@ fun SyncOverlay(settings: SettingsStore, vm: SettingsViewModel, onClose: () -> U
                         color = c.hint, fontSize = 10.sp)
                 }
             }
-            Text("密钥:${settings.syncPin}", color = c.text, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "密钥 ${settings.syncPin}",
+                color = c.accent,
+                fontSize = 13.5.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                letterSpacing = 1.5.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(c.accent.copy(alpha = 0.14f))
+                    .border(1.dp, c.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(4.dp))
             Text("请关闭手机代理/VPN，确认手表与手机连同一 WiFi（部分公共 WiFi 开启了设备隔离会导致超时）",
                 color = c.hint, fontSize = 10.sp, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                 if (candidates.size > 1) {
-                    androidx.compose.material3.TextButton(onClick = {
-                        candIdx = (candIdx + 1) % candidates.size
-                    }) { Text("切换IP", color = c.accent, fontSize = 12.sp) }
+                    SmallPillAction("切换IP") { candIdx = (candIdx + 1) % candidates.size }
                 }
                 if (url.isNotEmpty()) {
-                    androidx.compose.material3.TextButton(onClick = {
+                    SmallPillAction("复制地址", accent = true) {
                         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("sync", "$url\nPIN:${settings.syncPin}"))
-                    }) { Text("复制地址", color = c.accent, fontSize = 12.sp) }
+                        android.widget.Toast.makeText(ctx, "已复制", android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
-                androidx.compose.material3.TextButton(onClick = { onClose() }) { Text("停止", color = c.accent, fontSize = 12.sp) }
+                SmallPillAction("停止", danger = true) { onClose() }
             }
         }
     }

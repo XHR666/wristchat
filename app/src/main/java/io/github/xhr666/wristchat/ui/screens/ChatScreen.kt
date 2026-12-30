@@ -1,22 +1,32 @@
 package io.github.xhr666.wristchat.ui.screens
 
 import android.widget.TextView
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.ui.Alignment
@@ -71,6 +81,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
     var fullscreenInput by remember { mutableStateOf(false) }
     var showDetails by remember { mutableStateOf(false) }
     var newSessionAsk by remember { mutableStateOf(false) }
+    var msgMenuTarget by remember { mutableStateOf<io.github.xhr666.wristchat.data.ChatMessage?>(null) }
     val currentPage = LocalCurrentPage.current
     val c = LocalWrist.current
 
@@ -152,9 +163,9 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
         scrollIndicator = listState,
         scrollFromEnd = true,
         actions = {
-            SmallAction("ⓘ") { showDetails = true }
-            SmallAction("⌨") { quickPanel = !quickPanel }
-            SmallAction("⟳") { newSessionAsk = true }
+            SmallIconAction(Icons.Filled.Info, "对话详情") { showDetails = true }
+            SmallIconAction(Icons.Filled.List, "快捷输入", highlighted = quickPanel) { quickPanel = !quickPanel }
+            SmallIconAction(Icons.Filled.Add, "新会话") { newSessionAsk = true }
         },
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -207,6 +218,7 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                         liveContent = if (m.ts == streamingTs && streamingTs != 0L) liveContent else null,
                         liveReason = if (m.ts == streamingTs && streamingTs != 0L) liveReason else null,
                         liveTool = if (m.ts == streamingTs && streamingTs != 0L) liveTool else null,
+                        onLongPress = { msgMenuTarget = m },
                     )
                 }
                 if (hiddenOlder > 0) {
@@ -246,11 +258,11 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                 Modifier
                     .fillMaxWidth()
                     .padding(start = barInset, end = barInset, bottom = 12.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(RoundedCornerShape(22.dp))
                     .background(c.surface)
-                    .border(1.dp, c.border, RoundedCornerShape(20.dp))
+                    .border(1.dp, c.border, RoundedCornerShape(22.dp))
                     .clickable { quickPanel = false; fullscreenInput = true }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                    .padding(start = 13.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(draft.ifEmpty { "输入消息…" },
@@ -258,7 +270,16 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
                     fontSize = 13.sp, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
-                Text("➤", color = c.accent, fontSize = 17.sp)
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(c.accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Send, contentDescription = "输入消息", tint = Color.White, modifier = Modifier.size(13.dp))
+                }
             }
         }
         }
@@ -276,6 +297,34 @@ fun ChatScreen(settings: SettingsStore, vm: ChatViewModel) {
         WConfirm("新会话", "开始新会话?当前对话保留在历史中", okText = "确定",
             onOk = { vm.newSession(); newSessionAsk = false }, onCancel = { newSessionAsk = false })
     }
+    msgMenuTarget?.let { target ->
+        val hasReason = target.role != "user" && target.reasoning.isNotBlank()
+        val menuItems = remember(hasReason) { UiActions.messageMenuItems(hasReason) }
+        WActionSheet(
+            title = if (target.role == "user") "消息操作" else "回复操作",
+            items = menuItems,
+            onPick = { idx ->
+                msgMenuTarget = null
+                val cm = screenCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as? android.content.ClipboardManager
+                when (idx) {
+                    0 -> {
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("plain", UiActions.messagePlainText(target.content)))
+                        android.widget.Toast.makeText(screenCtx, "已复制纯文本", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> {
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("markdown", target.content))
+                        android.widget.Toast.makeText(screenCtx, "已复制原 Markdown", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("reasoning", target.reasoning))
+                        android.widget.Toast.makeText(screenCtx, "已复制思考过程", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onCancel = { msgMenuTarget = null },
+        )
+    }
 }
 
 private fun detailsText(d: io.github.xhr666.wristchat.ui.chat.ConvDetails): String = buildString {
@@ -289,6 +338,7 @@ private fun detailsText(d: io.github.xhr666.wristchat.ui.chat.ConvDetails): Stri
 }
 
 /** 消息气泡 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageItem(
     m: io.github.xhr666.wristchat.data.ChatMessage,
@@ -300,15 +350,24 @@ fun MessageItem(
     liveContent: String? = null,
     liveReason: String? = null,
     liveTool: String? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val c = LocalWrist.current
     val isUser = m.role == "user"
+    val alignRight = ChatBubbleLayout.alignRight(isUser, settings.messageSwap)
+    val corners = ChatBubbleLayout.cornerRadiiDp(alignRight)
+    val bubbleShape = RoundedCornerShape(
+        topStart = corners.topStart.dp,
+        topEnd = corners.topEnd.dp,
+        bottomStart = corners.bottomStart.dp,
+        bottomEnd = corners.bottomEnd.dp,
+    )
+    val bubbleLongPress = if (streaming) null else onLongPress
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
-        // 左右互换:开启后用户消息在左、智能体在右
-        horizontalAlignment = if (isUser != settings.messageSwap) Alignment.End else Alignment.Start,
+            .padding(vertical = 3.5.dp),
+        horizontalAlignment = if (alignRight) Alignment.End else Alignment.Start,
     ) {
         val reason = io.github.xhr666.wristchat.data.StreamText.show(m.reasoning, liveReason, streaming)
         val note = if (streaming && liveTool != null) liveTool else m.toolNote
@@ -318,11 +377,17 @@ fun MessageItem(
         }
         Box(
             Modifier
-                .widthIn(max = if (isUser) 172.dp else 200.dp)
+                .widthIn(max = if (isUser) 174.dp else 202.dp)
                 .padding(top = 3.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(bubbleShape)
                 .background(if (isUser) c.bubbleUser else c.bubbleAi)
-                .padding(10.dp),
+                .then(if (!isUser) Modifier.border(0.8.dp, c.border, bubbleShape) else Modifier)
+                .then(
+                    if (bubbleLongPress != null) {
+                        Modifier.combinedClickable(onClick = {}, onLongClick = bubbleLongPress)
+                    } else Modifier,
+                )
+                .padding(horizontal = 10.dp, vertical = 9.dp),
         ) {
             Column {
                 m.imgs.firstOrNull()?.let { MsgImage(it) }
@@ -334,31 +399,55 @@ fun MessageItem(
                     Text(if (streaming) "正在输出…" else "思考中…", color = c.hint, fontSize = 12.sp,
                         fontFamily = chatFamily(settings.chatFont))
                 } else if (body.isNotBlank() || m.imgs.isEmpty()) {
-                    MsgContent(body, isUser, markwon, settings, streaming = streaming && !isUser)
+                    MsgContent(body, isUser, markwon, settings, streaming = streaming && !isUser, onLongPress = bubbleLongPress)
                 }
             }
         }
-        if (!isUser) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        if (!isUser && !streaming && m.content.isNotBlank()) {
+            var copied by remember(m.ts) { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    kotlinx.coroutines.delay(1600)
+                    copied = false
+                }
+            }
+            Row(
+                Modifier.padding(top = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (m.cost > 0 || (m.usage?.totalTokens ?: 0) > 0) {
                     Text("tokens:${m.usage?.totalTokens ?: 0} · ¥%.4f".format(m.cost), color = c.hint, fontSize = 9.sp)
                 }
                 val ctx = LocalContext.current
-                Text("  复制", color = c.accent, fontSize = 10.sp,
+                Text(
+                    if (copied) "已复制" else "复制",
+                    color = if (copied) c.success else c.accent,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(50))
+                        .background(if (copied) c.success.copy(alpha = 0.14f) else c.surface)
+                        .border(
+                            0.8.dp,
+                            if (copied) c.success.copy(alpha = 0.5f) else c.border,
+                            RoundedCornerShape(50),
+                        )
                         .clickable {
                             val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                                as android.content.ClipboardManager
-                            cm.setPrimaryClip(android.content.ClipData.newPlainText("reply", m.content))
+                                as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("reply", m.content))
+                            copied = true
                             android.widget.Toast.makeText(ctx, "已复制", android.widget.Toast.LENGTH_SHORT).show()
                         }
-                        .padding(horizontal = 4.dp, vertical = 2.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
             }
         }
         if (settings.showMessageTime) {
             val stamp = MessageStamp.text(m.ts)
-            if (stamp.isNotEmpty()) Text(stamp, color = c.hint, fontSize = 10.sp, fontFamily = chatFamily(settings.chatFont))
+            if (stamp.isNotEmpty()) Text(stamp, color = c.hint, fontSize = 10.sp, fontFamily = chatFamily(settings.chatFont),
+                modifier = Modifier.padding(top = 1.dp))
         }
     }
 }
@@ -406,11 +495,15 @@ private fun ThinkBlock(
     LaunchedEffect(m.reasoning, follow, streaming, wide) {
         if (streaming && follow) scroll.scrollTo(scroll.maxValue)
     }
-    Column(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 3.dp)) {
+        val pillShape = RoundedCornerShape(10.dp)
         Row(
             Modifier
                 .fillMaxWidth()
                 .onGloballyPositioned { headerY = it.positionInRoot().y }
+                .clip(pillShape)
+                .background(c.surface)
+                .border(0.8.dp, c.border, pillShape)
                 .clickable {
                     if (streaming) {
                         wide = !wide
@@ -432,46 +525,62 @@ private fun ThinkBlock(
                             }
                         }
                     }
-                },
+                }
+                .padding(horizontal = 9.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 if (streaming) ThinkLabel.streaming(seconds) else ThinkLabel.done(seconds),
-                color = c.hint, fontSize = 11.sp, modifier = Modifier.weight(1f, fill = false),
+                color = c.hint, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f),
             )
-            Text(
-                if (streaming) "↕" else if (open) "▾" else "▸",
-                color = c.accent, fontSize = 14.sp,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            Icon(
+                if (streaming || open) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                contentDescription = if (open) "收起思考" else "展开思考",
+                tint = c.accent,
+                modifier = Modifier.size(16.dp),
             )
         }
         if (streaming || open) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
-            Box(
+            Row(
                 Modifier
                     .fillMaxWidth()
-                    .then(if (streaming) Modifier.height(if (wide) 200.dp else 72.dp) else Modifier.heightIn(max = 160.dp))
-                    .nestedScroll(gate)
-                    .verticalScroll(scroll),
+                    .padding(top = 4.dp, start = 4.dp)
+                    .height(IntrinsicSize.Min),
             ) {
-                val segs = io.github.xhr666.wristchat.data.ThinkText.pieces(m.reasoning, toolNote, citations)
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    if (segs.isEmpty()) {
-                        Text(m.reasoning, color = c.hint, fontSize = 12.sp, lineHeight = 16.sp)
-                    } else {
-                        segs.forEach { seg ->
-                            Text(
-                                seg.text,
-                                color = if (seg.tool) c.accent else c.hint,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                modifier = Modifier.padding(vertical = 1.dp),
-                            )
+                Box(
+                    Modifier
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(c.accent.copy(alpha = 0.55f)),
+                )
+                Spacer(Modifier.width(7.dp))
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .then(if (streaming) Modifier.height(if (wide) 200.dp else 72.dp) else Modifier.heightIn(max = 160.dp))
+                        .nestedScroll(gate)
+                        .verticalScroll(scroll),
+                ) {
+                    val segs = io.github.xhr666.wristchat.data.ThinkText.pieces(m.reasoning, toolNote, citations)
+                    Column(Modifier.padding(vertical = 2.dp)) {
+                        if (segs.isEmpty()) {
+                            Text(m.reasoning, color = c.hint, fontSize = 11.5.sp, lineHeight = 16.sp)
+                        } else {
+                            segs.forEach { seg ->
+                                Text(
+                                    seg.text,
+                                    color = if (seg.tool) c.accent else c.hint,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(vertical = 1.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
         }
     }
 }
@@ -499,7 +608,14 @@ private fun MsgImage(name: String) {
 }
 
 @Composable
-fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: SettingsStore, streaming: Boolean = false) {
+fun MsgContent(
+    text: String,
+    isUser: Boolean,
+    markwon: Markwon,
+    settings: SettingsStore,
+    streaming: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
+) {
     val c = LocalWrist.current
     val shown = if (!isUser && io.github.xhr666.wristchat.ui.chat.TextTransform.shouldReverse(settings.textRtl, text) &&
         !io.github.xhr666.wristchat.ui.chat.Latex.hasMath(text)) {
@@ -516,10 +632,10 @@ fun MsgContent(text: String, isUser: Boolean, markwon: Markwon, settings: Settin
     }
     val bubbleInnerDp = if (isUser) 152.dp else 180.dp
     if (!settings.latexEnabled) {
-        MdPieces(shown, color, markwon, settings, text)
+        MdPieces(shown, color, markwon, settings, text, onLongPress)
         return
     }
-    DocumentBody(shown, color, markwon, settings, text, bubbleInnerDp)
+    DocumentBody(shown, color, markwon, settings, text, bubbleInnerDp, onLongPress = onLongPress)
 }
 
 /** 不含任何 Markdown 标记、公式分隔符、SVG 或盒绘字符时，直接走 Compose 原生 Text（免 AndroidView 与解析开销）。 */
@@ -570,17 +686,18 @@ private fun DocumentBody(
     raw: String,
     maxWidthDp: androidx.compose.ui.unit.Dp,
     depth: Int = 0,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
-        LaidText(text, color, markwon, settings, raw, maxWidthDp, depth)
+        LaidText(text, color, markwon, settings, raw, maxWidthDp, depth, onLongPress)
         return
     }
     Column(Modifier.fillMaxWidth()) {
         parts.forEach { seg ->
             when (seg) {
-                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw, maxWidthDp, depth)
-                is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, latex = true)
+                is MdTables.Seg.Prose -> LaidText(seg.text, color, markwon, settings, raw, maxWidthDp, depth, onLongPress)
+                is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, latex = true, onLongPress = onLongPress)
             }
         }
     }
@@ -595,6 +712,7 @@ private fun LaidText(
     raw: String,
     maxWidthDp: androidx.compose.ui.unit.Dp,
     depth: Int = 0,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val c = LocalWrist.current
     val ctx = LocalContext.current
@@ -630,9 +748,9 @@ private fun LaidText(
     Column(Modifier.fillMaxWidth()) {
         blocks.forEach { block ->
             when (block) {
-                is RichDoc.RenderBlock.Paragraph -> RichParagraphBlock(block, color, markwon, settings, raw, inlineTextPx)
+                is RichDoc.RenderBlock.Paragraph -> RichParagraphBlock(block, color, markwon, settings, raw, inlineTextPx, onLongPress)
                 is RichDoc.RenderBlock.WideMath -> MathBlock(block.body, color)
-                is RichDoc.RenderBlock.Box -> RichBoxBlock(block.title, block.content, color, markwon, settings, (maxWidthDp - 18.dp).coerceAtLeast(80.dp), depth)
+                is RichDoc.RenderBlock.Box -> RichBoxBlock(block.title, block.content, color, markwon, settings, (maxWidthDp - 18.dp).coerceAtLeast(80.dp), depth, onLongPress)
                 is RichDoc.RenderBlock.Code -> CodeScrollBlock(block, color, settings)
                 is RichDoc.RenderBlock.Diagram -> DiagramBlock(block.kind, block.source, color, settings)
             }
@@ -652,6 +770,7 @@ private fun RichBoxBlock(
     settings: SettingsStore,
     innerWidthDp: androidx.compose.ui.unit.Dp,
     depth: Int,
+    onLongPress: (() -> Unit)? = null,
 ) {
     Column(
         Modifier
@@ -670,30 +789,44 @@ private fun RichBoxBlock(
             )
         }
         if (depth < 2) {
-            DocumentBody(content, color, markwon, settings, content, innerWidthDp, depth = depth + 1)
+            DocumentBody(content, color, markwon, settings, content, innerWidthDp, depth = depth + 1, onLongPress = onLongPress)
         } else {
-            MdBlock(content, color, markwon, settings, content)
+            MdBlock(content, color, markwon, settings, content, onLongPress)
         }
     }
 }
 
 @Composable
-private fun MdPieces(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+private fun MdPieces(
+    text: String,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    raw: String,
+    onLongPress: (() -> Unit)? = null,
+) {
     val parts = remember(text) { MdTables.split(text) }
     if (parts.isEmpty()) {
-        MdBlock(text, color, markwon, settings, raw)
+        MdBlock(text, color, markwon, settings, raw, onLongPress)
         return
     }
     parts.forEach { seg ->
         when (seg) {
-            is MdTables.Seg.Prose -> MdBlock(seg.text, color, markwon, settings, raw)
-            is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color)
+            is MdTables.Seg.Prose -> MdBlock(seg.text, color, markwon, settings, raw, onLongPress)
+            is MdTables.Seg.Grid -> TableBlock(seg.table, settings, markwon, color, onLongPress = onLongPress)
         }
     }
 }
 
 @Composable
-private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: Markwon, color: Int, latex: Boolean = false) {
+private fun TableBlock(
+    table: MdTables.Table,
+    settings: SettingsStore,
+    markwon: Markwon,
+    color: Int,
+    latex: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
+) {
     val c = LocalWrist.current
     val cols = table.header.size
     val widths = remember(table) {
@@ -710,9 +843,9 @@ private fun TableBlock(table: MdTables.Table, settings: SettingsStore, markwon: 
             .horizontalScroll(scrollState)
             .padding(vertical = 4.dp),
     ) {
-        TableRow(table.header, widths, c.border, markwon, settings, color, latex, header = true)
+        TableRow(table.header, widths, c.border, markwon, settings, color, latex, header = true, onLongPress = onLongPress)
         table.rows.forEach { row ->
-            TableRow(row, widths, c.border, markwon, settings, color, latex, header = false)
+            TableRow(row, widths, c.border, markwon, settings, color, latex, header = false, onLongPress = onLongPress)
         }
     }
 }
@@ -727,6 +860,7 @@ private fun TableRow(
     color: Int,
     latex: Boolean,
     header: Boolean,
+    onLongPress: (() -> Unit)? = null,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         cells.forEachIndexed { i, cell ->
@@ -747,9 +881,9 @@ private fun TableRow(
                         fontFamily = chatFamily(settings.chatFont),
                     )
                 } else if (latex) {
-                    LaidText(cell, color, markwon, settings, cell, (cellW - 10.dp).coerceAtLeast(40.dp))
+                    LaidText(cell, color, markwon, settings, cell, (cellW - 10.dp).coerceAtLeast(40.dp), onLongPress = onLongPress)
                 } else {
-                    MdBlock(cell, color, markwon, settings, cell)
+                    MdBlock(cell, color, markwon, settings, cell, onLongPress)
                 }
             }
         }
@@ -764,6 +898,7 @@ private fun RichParagraphBlock(
     settings: SettingsStore,
     raw: String,
     textPx: Float,
+    onLongPress: (() -> Unit)? = null,
 ) {
     if (paragraph.inlineFormulas.isEmpty() && isPlainTextFastPath(paragraph.markdown)) {
         PlainComposeText(paragraph.markdown, color, settings)
@@ -781,14 +916,21 @@ private fun RichParagraphBlock(
     }
     val ready = spanned
     if (ready != null) {
-        SpannedTextBlock(ready, color, settings, raw)
+        SpannedTextBlock(ready, color, settings, raw, onLongPress)
     } else {
         PlainComposeText(paragraph.markdown, color, settings)
     }
 }
 
 @Composable
-private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: SettingsStore, raw: String) {
+private fun MdBlock(
+    text: String,
+    color: Int,
+    markwon: Markwon,
+    settings: SettingsStore,
+    raw: String,
+    onLongPress: (() -> Unit)? = null,
+) {
     if (isPlainTextFastPath(text)) {
         PlainComposeText(text, color, settings)
         return
@@ -800,20 +942,28 @@ private fun MdBlock(text: String, color: Int, markwon: Markwon, settings: Settin
     }
     val ready = spanned
     if (ready != null) {
-        SpannedTextBlock(ready, color, settings, raw)
+        SpannedTextBlock(ready, color, settings, raw, onLongPress)
     } else {
         PlainComposeText(text, color, settings)
     }
 }
 
 @Composable
-private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: SettingsStore, raw: String) {
+private fun SpannedTextBlock(
+    spanned: CharSequence,
+    color: Int,
+    settings: SettingsStore,
+    raw: String,
+    onLongPress: (() -> Unit)? = null,
+) {
+    val currentLongPress by rememberUpdatedState(onLongPress)
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { ctx2 ->
             TextView(ctx2).apply {
                 setTextColor(color)
                 textSize = 14f
+                setLineSpacing(2f, 1.08f)
                 setHorizontallyScrolling(!settings.codeWrap)
                 textAlignment = when (settings.textAlignMode) {
                     "center" -> android.view.View.TEXT_ALIGNMENT_CENTER
@@ -830,6 +980,7 @@ private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: Settin
         onReset = { tv ->
             tv.text = ""
             tv.tag = null
+            tv.setOnLongClickListener(null)
         },
         update = { tv ->
             tv.setHorizontallyScrolling(!settings.codeWrap)
@@ -839,6 +990,16 @@ private fun SpannedTextBlock(spanned: CharSequence, color: Int, settings: Settin
                 "center" -> android.view.View.TEXT_ALIGNMENT_CENTER
                 "right" -> android.view.View.TEXT_ALIGNMENT_VIEW_END
                 else -> android.view.View.TEXT_ALIGNMENT_VIEW_START
+            }
+            if (currentLongPress != null) {
+                tv.isLongClickable = true
+                tv.setOnLongClickListener {
+                    currentLongPress?.invoke()
+                    true
+                }
+            } else {
+                tv.isLongClickable = false
+                tv.setOnLongClickListener(null)
             }
             if (tv.tag !== spanned) {
                 tv.tag = spanned
@@ -1121,12 +1282,11 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                 .height(barH)
                 .padding(horizontal = barInset + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SmallAction("‹") { closeWithSave() }
-            Text(if (attachNames.isNotEmpty()) "发送图片" else "输入消息", color = c.text, fontSize = 14.sp,
-                modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            SmallAction("📋") {
-                // 粘贴:读系统剪贴板
+            SmallIconAction(Icons.Filled.KeyboardArrowLeft, "返回") { closeWithSave() }
+            Spacer(Modifier.weight(1f))
+            SmallPillAction("粘贴") {
                 val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                 val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
                 if (txt.isBlank()) { hint = "剪贴板是空的" } else {
@@ -1139,11 +1299,10 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                     hint = null
                 }
             }
-            SmallAction("🖼") { launchGallery() }
-            SmallAction("➤") {
+            SmallPillAction("图片", accent = attachNames.isNotEmpty()) { launchGallery() }
+            SmallIconAction(Icons.Filled.Send, "发送", accentSolid = true) {
                 val t = body()
                 vm.setDraft(t)
-                // send() 成功时内部会清草稿;失败(空内容/上一条还在发)时保留草稿,不能丢字
                 val accepted = vm.send(t, attachNames)
                 if (accepted) vm.clearDraft()
                 else vm.saveDraftNow()
@@ -1156,22 +1315,21 @@ fun FullscreenInputOverlay(vm: ChatViewModel, onClose: () -> Unit) {
                     bitmap = bmp.asImageBitmap(), contentDescription = null,
                     modifier = Modifier.size(32.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                 )
-                // 多张只显示数量,不堆叠
                 Text("已选 ${attachNames.size} 张图片", color = c.hint, fontSize = 11.sp,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
-                Text("OCR", color = c.accent, fontSize = 12.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable {
-                        val t = vm.settings.promptOcr
-                        vm.setDraft(t)
-                        vm.send(t, attachNames, modelOverride = vm.settings.modelOcr)
-                        vm.clearDraft()
-                        onClose()
-                    }.padding(horizontal = 6.dp, vertical = 2.dp))
-                SmallAction("✕") { attachNames = emptyList(); attachThumb = null }
+                SmallPillAction("OCR", accent = true) {
+                    val t = vm.settings.promptOcr
+                    vm.setDraft(t)
+                    vm.send(t, attachNames, modelOverride = vm.settings.modelOcr)
+                    vm.clearDraft()
+                    onClose()
+                }
+                Spacer(Modifier.width(4.dp))
+                SmallIconAction(Icons.Filled.Close, "移除图片") { attachNames = emptyList(); attachThumb = null }
             }
         }
-        hint?.let { Text(it, color = Color(0xFFFFB4A9), fontSize = 11.sp, maxLines = 1,
+        hint?.let { Text(it, color = c.danger, fontSize = 11.sp, maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth().padding(horizontal = editorInset)) }
         AndroidView(

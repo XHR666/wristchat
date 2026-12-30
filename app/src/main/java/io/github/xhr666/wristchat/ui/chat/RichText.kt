@@ -4,11 +4,12 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
-import android.os.Build
+import android.graphics.drawable.Drawable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
-import android.text.style.ImageSpan
+import android.text.style.ReplacementSpan
 import android.util.LruCache
 import io.github.xhr666.wristchat.data.ChemFig
 import io.github.xhr666.wristchat.data.CircuitDiagram
@@ -17,21 +18,34 @@ import io.github.xhr666.wristchat.data.PgfPlot
 import io.github.xhr666.wristchat.data.RichDoc
 import io.github.xhr666.wristchat.data.TikzCd
 import io.github.xhr666.wristchat.data.TikzSketch
+import io.github.xhr666.wristchat.ui.FormulaInk
+import io.github.xhr666.wristchat.ui.FormulaLayout
 import io.noties.markwon.Markwon
+import org.scilab.forge.jlatexmath.TeXFormula
 import ru.noties.jlatexmath.JLatexMathAndroid
-import ru.noties.jlatexmath.JLatexMathDrawable
+import ru.noties.jlatexmath.awt.AndroidGraphics2D
+import ru.noties.jlatexmath.awt.Color as AwtColor
+import ru.noties.jlatexmath.awt.Insets as AwtInsets
 
 /**
  * 气泡富文本：Markwon 排 Markdown，JLatexMath / 原生 Canvas 把公式与多格式图表画成位图并缓存。
- * 不超出气泡宽度的公式以 ImageSpan 嵌在段落内与文字同行显示，超宽公式与图表单独成横向滚动块。
+ * 不超出气泡宽度的公式以数学基线对齐的 ReplacementSpan 嵌在段落内与文字同行显示，超宽公式与图表单独成横向滚动块。
  */
 object RichText {
-    private val images = LruCache<String, JLatexMathDrawable>(48)
+    data class FormulaBitmap(val bitmap: Bitmap, val baselinePx: Int)
+
+    private val formulaCache = LruCache<String, FormulaBitmap>(96)
     private val bitmaps = LruCache<String, Bitmap>(96)
     private val layouts = LruCache<String, Pair<List<RichDoc.RenderBlock>, String>>(96)
     private val paragraphs = LruCache<String, CharSequence>(128)
     @Volatile private var inited = false
     @Volatile private var sharedMarkwon: Markwon? = null
+
+    private val g2PaintField: java.lang.reflect.Field? by lazy {
+        runCatching {
+            AndroidGraphics2D::class.java.getDeclaredField("paint").apply { isAccessible = true }
+        }.getOrNull()
+    }
 
     /** 进程级复用 Markwon 实例，避免每次进入聊天页在主线程重建插件链。 */
     fun markwon(ctx: Context): Markwon {
@@ -45,13 +59,16 @@ object RichText {
     fun warmUp(ctx: Context) {
         val app = ctx.applicationContext
         runCatching { markwon(app) }
-        if (!inited) {
-            synchronized(this) {
-                if (!inited) {
-                    runCatching {
-                        JLatexMathAndroid.init(app)
-                        inited = true
-                    }
+        ensureInit(app)
+    }
+
+    private fun ensureInit(ctx: Context) {
+        if (inited) return
+        synchronized(this) {
+            if (!inited) {
+                runCatching {
+                    JLatexMathAndroid.init(ctx.applicationContext)
+                    inited = true
                 }
             }
         }
@@ -73,7 +90,7 @@ object RichText {
         layouts.get(key)?.let { return it }
         val doc = RichDoc.parse(text, streaming = false)
         val blocks = RichDoc.layoutForWidth(doc.nodes, inlineMaxPx) { body ->
-            image(ctx, body, color, textSizePx)?.width
+            formulaBitmap(ctx, body, color, textSizePx, inline = true)?.bitmap?.width
         }
         val res = blocks to doc.pending
         layouts.put(key, res)
@@ -87,8 +104,8 @@ object RichText {
 
     /** 同步缓存快读（滚动进入视口时命中即免切换异步占位）。 */
     fun cachedImage(body: String, color: Int, textSizePx: Float): Bitmap? {
-        val paintPx = io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx)
-        return bitmaps.get("${body}#${color}#${paintPx.toInt()}")
+        val paintPx = FormulaInk.paintPx(textSizePx)
+        return formulaCache.get(formulaKey(body, color, paintPx, inline = false))?.bitmap
     }
 
     fun cachedDiagram(kind: RichDoc.DiagramKind, source: String, color: Int): Bitmap? =
@@ -104,7 +121,7 @@ object RichText {
         return bmp
     }
 
-    /** 渲染含行内公式占位符的 Markdown 段落。占位符会被替换为居中的公式 ImageSpan。 */
+    /** 渲染含行内公式占位符的 Markdown 段落。占位符会被替换为精确数学基线对齐的公式 Span。 */
     fun renderParagraph(
         ctx: Context,
         markwon: Markwon,
@@ -120,16 +137,20 @@ object RichText {
             return md
         }
         val sb = SpannableStringBuilder(md)
-        val align = if (Build.VERSION.SDK_INT >= 29) ImageSpan.ALIGN_CENTER else ImageSpan.ALIGN_BASELINE
         for (slot in paragraph.inlineFormulas) {
             var pos = sb.indexOf(slot.placeholder)
             while (pos >= 0) {
-                val bmp = image(ctx, slot.body, color, textSizePx)
-                if (bmp != null) {
-                    val drawable = BitmapDrawable(ctx.resources, bmp)
-                    drawable.setBounds(0, 0, bmp.width, bmp.height)
+                val fb = formulaBitmap(ctx, slot.body, color, textSizePx, inline = true)
+                if (fb != null) {
+                    val drawable = BitmapDrawable(ctx.resources, fb.bitmap)
+                    drawable.setBounds(0, 0, fb.bitmap.width, fb.bitmap.height)
                     sb.replace(pos, pos + slot.placeholder.length, "\uFFFC")
-                    sb.setSpan(ImageSpan(drawable, align), pos, pos + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    sb.setSpan(
+                        BaselineAlignedFormulaSpan(drawable, fb.baselinePx),
+                        pos,
+                        pos + 1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
                     pos = sb.indexOf(slot.placeholder, pos + 1)
                 } else {
                     sb.replace(pos, pos + slot.placeholder.length, slot.fallback)
@@ -141,14 +162,27 @@ object RichText {
         return sb
     }
 
-    /** 公式/化学式/TikZ/PGFPlots/CircuiTikZ/TikZ-cd 画成原尺寸位图并缓存。 */
-    fun image(ctx: Context, body: String, color: Int, textSizePx: Float): Bitmap? {
-        val paintPx = io.github.xhr666.wristchat.ui.FormulaInk.paintPx(textSizePx)
-        val cacheKey = "${body}#${color}#${paintPx.toInt()}"
-        bitmaps.get(cacheKey)?.let { return it }
+    /** 块级公式/化学式/TikZ/PGFPlots/CircuiTikZ/TikZ-cd 画成原尺寸位图并缓存。 */
+    fun image(ctx: Context, body: String, color: Int, textSizePx: Float): Bitmap? =
+        formulaBitmap(ctx, body, color, textSizePx, inline = false)?.bitmap
+
+    private fun formulaKey(body: String, color: Int, paintPx: Float, inline: Boolean): String =
+        "${if (inline) "in" else "blk"}#${body}#${color}#${paintPx.toInt()}"
+
+    /** 统一渲染公式与内嵌图形，同时返回位图及用于行内混排对齐的数学基线像素位置。 */
+    fun formulaBitmap(
+        ctx: Context,
+        body: String,
+        color: Int,
+        textSizePx: Float,
+        inline: Boolean = false,
+    ): FormulaBitmap? {
+        val paintPx = FormulaInk.paintPx(textSizePx)
+        val cacheKey = formulaKey(body, color, paintPx, inline)
+        formulaCache.get(cacheKey)?.let { return it }
         val viewport = ctx.resources.displayMetrics.widthPixels.coerceAtLeast(320)
-        val rendered = try {
-            ChemFig.parse(body)?.let { DiagramCanvas.renderChemFig(it, color) }
+        val rendered: FormulaBitmap? = try {
+            val diagBmp = ChemFig.parse(body)?.let { DiagramCanvas.renderChemFig(it, color) }
                 ?: TikzCd.parse(body)?.let { DiagramCanvas.renderTikzCd(it, color) }
                 ?: CircuitDiagram.parse(body)?.let { DiagramCanvas.renderCircuit(it, color) }
                 ?: LatexBodies.boxText(body)?.let { textBox(it, color) }
@@ -164,34 +198,147 @@ object RichText {
                         } else if (sketch != null) {
                             DiagramCanvas.renderTikz(sketch, color)
                         } else {
-                            val drawable = formula(ctx, body, color, paintPx)
-                            if (drawable != null) {
-                                raster(drawable)
-                            } else {
-                                val inner = LatexBodies.unwrapBox(body)
-                                val boxed = if (inner != null) formula(ctx, inner, color, paintPx) else null
-                                if (boxed != null) frame(raster(boxed), color) else null
-                            }
+                            null
                         }
                     }
                 }
+            if (diagBmp != null) {
+                FormulaBitmap(diagBmp, (diagBmp.height * 0.78f).toInt().coerceIn(1, diagBmp.height))
+            } else {
+                renderFormula(ctx, body, color, paintPx, inline) ?: run {
+                    val inner = LatexBodies.unwrapBox(body)
+                    val boxed = if (inner != null) renderFormula(ctx, inner, color, paintPx, inline) else null
+                    if (boxed != null) {
+                        val pad = FormulaInk.PAD
+                        FormulaBitmap(frame(boxed.bitmap, color), boxed.baselinePx + pad)
+                    } else {
+                        null
+                    }
+                }
+            }
         } catch (_: Throwable) {
             null
         }
-        if (rendered != null) bitmaps.put(cacheKey, rendered)
+        if (rendered != null) formulaCache.put(cacheKey, rendered)
         return rendered
     }
 
-    private fun raster(drawable: android.graphics.drawable.Drawable): Bitmap {
-        val w = drawable.bounds.width().coerceAtLeast(1)
-        val h = drawable.bounds.height().coerceAtLeast(1)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        drawable.draw(Canvas(bmp))
-        return bmp
+    private fun renderFormula(
+        ctx: Context,
+        latex: String,
+        color: Int,
+        paintPx: Float,
+        inline: Boolean,
+    ): FormulaBitmap? {
+        if (latex.isBlank() || latex.length > 4096) return null
+        ensureInit(ctx)
+        for (tryBody in LatexBodies.attempts(latex)) {
+            renderTeX(ctx, tryBody, color, paintPx, inline)?.let { return it }
+        }
+        return null
+    }
+
+    private fun renderTeX(
+        ctx: Context,
+        latex: String,
+        color: Int,
+        paintPx: Float,
+        inline: Boolean,
+    ): FormulaBitmap? {
+        return try {
+            val formula = TeXFormula(latex)
+            val style = FormulaInk.texStyle(inline)
+            val vPad = FormulaInk.VERTICAL_PAD
+            val hPad = FormulaInk.HORIZONTAL_PAD
+            val fg = AwtColor(color)
+            val viewport = ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
+
+            val probe = formula.TeXIconBuilder()
+                .setStyle(style)
+                .setSize(paintPx)
+                .setFGColor(fg)
+                .setTrueValues(true)
+                .build()
+            probe.setInsets(AwtInsets(vPad, hPad, vPad, hPad), true)
+            val pw = probe.iconWidth.coerceAtLeast(1)
+            val ph = probe.iconHeight.coerceAtLeast(1)
+            val ss = FormulaInk.supersampleScale(paintPx, pw, ph)
+
+            if (ss > 1) {
+                val hiSize = FormulaInk.renderSizePx(paintPx, ss)
+                val vPadHi = vPad * ss
+                val hPadHi = hPad * ss
+                val hiIcon = formula.TeXIconBuilder()
+                    .setStyle(style)
+                    .setSize(hiSize)
+                    .setFGColor(fg)
+                    .setTrueValues(true)
+                    .build()
+                hiIcon.setInsets(AwtInsets(vPadHi, hPadHi, vPadHi, hPadHi), true)
+                val hiW = hiIcon.iconWidth.coerceAtLeast(1)
+                val hiH = hiIcon.iconHeight.coerceAtLeast(1)
+                val logicalW = FormulaInk.downsampledDim(hiW, ss)
+                val logicalH = FormulaInk.downsampledDim(hiH, ss)
+                val layoutScale = FormulaLayout.scale(logicalW, viewport)
+                val targetW = FormulaLayout.placedWidth(logicalW, viewport)
+                val targetH = FormulaLayout.placedHeight(logicalH, layoutScale)
+
+                val hiBmp = Bitmap.createBitmap(hiW, hiH, Bitmap.Config.ARGB_8888)
+                try {
+                    val g2 = createCrispGraphics2D(Canvas(hiBmp))
+                    hiIcon.paintIcon(null, g2, 0, 0)
+                    val outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    val filterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    Canvas(outBmp).drawBitmap(hiBmp, Rect(0, 0, hiW, hiH), Rect(0, 0, targetW, targetH), filterPaint)
+                    val basePx = FormulaInk.baselinePx(hiIcon.box.height, hiSize, vPadHi, hiH, targetH)
+                    FormulaBitmap(outBmp, basePx)
+                } finally {
+                    hiBmp.recycle()
+                }
+            } else {
+                val layoutScale = FormulaLayout.scale(pw, viewport)
+                val targetW = FormulaLayout.placedWidth(pw, viewport)
+                val targetH = FormulaLayout.placedHeight(ph, layoutScale)
+                val rawBmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                val g2 = createCrispGraphics2D(Canvas(rawBmp))
+                probe.paintIcon(null, g2, 0, 0)
+                val outBmp = if (targetW == pw && targetH == ph) {
+                    rawBmp
+                } else {
+                    try {
+                        Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { scaled ->
+                            val filterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                            Canvas(scaled).drawBitmap(rawBmp, Rect(0, 0, pw, ph), Rect(0, 0, targetW, targetH), filterPaint)
+                        }
+                    } finally {
+                        rawBmp.recycle()
+                    }
+                }
+                val basePx = FormulaInk.baselinePx(probe.box.height, paintPx, vPad, ph, targetH)
+                FormulaBitmap(outBmp, basePx)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** 关闭小字号 TrueType hinting 并启用亚像素与线性文本标志，避免中括号 0.04em 细横钩被吞线。 */
+    private fun createCrispGraphics2D(canvas: Canvas): AndroidGraphics2D {
+        val g2 = AndroidGraphics2D()
+        runCatching {
+            val p = g2PaintField?.get(g2) as? Paint
+            if (p != null) {
+                p.flags = p.flags or Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
+                p.hinting = Paint.HINTING_OFF
+                p.isFilterBitmap = true
+            }
+        }
+        g2.setCanvas(canvas)
+        return g2
     }
 
     private fun frame(src: Bitmap, color: Int): Bitmap {
-        val pad = io.github.xhr666.wristchat.ui.FormulaInk.PAD
+        val pad = FormulaInk.PAD
         val out = Bitmap.createBitmap(src.width + pad * 2, src.height + pad * 2, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         canvas.drawBitmap(src, pad.toFloat(), pad.toFloat(), null)
@@ -234,44 +381,57 @@ object RichText {
         }
         return bmp
     }
+}
 
-    private fun formula(ctx: Context, latex: String, color: Int, paintPx: Float): JLatexMathDrawable? {
-        if (latex.isBlank() || latex.length > 4096) return null
-        for (tryBody in LatexBodies.attempts(latex)) {
-            build(ctx, tryBody, color, paintPx)?.let { return it }
+/** 按公式真实数学基线与同行文字基线对齐的 ReplacementSpan，替代会压低文字的 ImageSpan。 */
+class BaselineAlignedFormulaSpan(
+    private val drawable: Drawable,
+    private val baselinePx: Int,
+) : ReplacementSpan() {
+    override fun getSize(
+        paint: Paint,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        fm: Paint.FontMetricsInt?,
+    ): Int {
+        val bounds = drawable.bounds
+        if (fm != null) {
+            val cur = paint.fontMetricsInt
+            val m = FormulaInk.alignInlineMetrics(
+                bitmapHeight = bounds.height().coerceAtLeast(1),
+                baselinePx = baselinePx,
+                fontAscent = cur.ascent,
+                fontDescent = cur.descent,
+                fontTop = cur.top,
+                fontBottom = cur.bottom,
+            )
+            fm.ascent = m.ascent
+            fm.descent = m.descent
+            fm.top = m.top
+            fm.bottom = m.bottom
         }
-        return null
+        return bounds.width()
     }
 
-    private fun build(ctx: Context, latex: String, color: Int, paintPx: Float): JLatexMathDrawable? {
-        val key = latex + "#" + color + "#" + paintPx.toInt()
-        images.get(key)?.let { return it }
-        return try {
-            if (!inited) {
-                JLatexMathAndroid.init(ctx.applicationContext)
-                inited = true
-            }
-            val drawable = JLatexMathDrawable.builder(latex)
-                .textSize(paintPx)
-                .color(color)
-                .padding(
-                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
-                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
-                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
-                    io.github.xhr666.wristchat.ui.FormulaInk.PAD,
-                )
-                .build()
-            val viewport = ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
-            val iw = drawable.intrinsicWidth.coerceAtLeast(1)
-            val ih = drawable.intrinsicHeight.coerceAtLeast(1)
-            val scale = io.github.xhr666.wristchat.ui.FormulaLayout.scale(iw, viewport)
-            val w = io.github.xhr666.wristchat.ui.FormulaLayout.placedWidth(iw, viewport)
-            val h = io.github.xhr666.wristchat.ui.FormulaLayout.placedHeight(ih, scale)
-            drawable.setBounds(0, 0, w, h)
-            images.put(key, drawable)
-            drawable
-        } catch (_: Throwable) {
-            null
-        }
+    override fun draw(
+        canvas: Canvas,
+        text: CharSequence?,
+        start: Int,
+        end: Int,
+        x: Float,
+        top: Int,
+        y: Int,
+        bottom: Int,
+        paint: Paint,
+    ) {
+        canvas.save()
+        val offset = FormulaInk.inlineDrawOffsetY(
+            bitmapHeight = drawable.bounds.height().coerceAtLeast(1),
+            baselinePx = baselinePx,
+        )
+        canvas.translate(x, (y + offset).toFloat())
+        drawable.draw(canvas)
+        canvas.restore()
     }
 }

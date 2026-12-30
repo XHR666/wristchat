@@ -34,6 +34,24 @@ data class BalanceUi(
     val supportsBalance: Boolean,
 )
 
+/** 余额卡片文案格式化：剥离与卡片标题重复的前缀，避免手表小屏上出现"充值余额 / 充值余额:..."重复展示。 */
+object BalanceFormat {
+    fun cardValue(title: String, raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val prefixes = listOf(title, "来源").filter { it.isNotBlank() }
+        for (p in prefixes) {
+            if (trimmed.startsWith(p)) {
+                val rest = trimmed.removePrefix(p).trimStart()
+                if (rest.startsWith(":") || rest.startsWith("：")) {
+                    return rest.drop(1).trim()
+                }
+            }
+        }
+        return trimmed
+    }
+}
+
 /** 余额刷新单飞门控：防止自动刷新与手动点击并发重入导致本地记账差值重复累加。 */
 class RefreshGate {
     private val busy = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -70,11 +88,11 @@ class BalanceViewModel(app: Application) : AndroidViewModel(app) {
             val nowSec = System.currentTimeMillis() / 1000
             val peak = Pricing.isPeak(nowSec)
             val peakLabel = if (Pricing.isHoliday(nowSec)) {
-                "🏖 法定假期(北京时间)\n全天按空闲时段计费"
+                "法定假期（北京时间）\n全天按空闲时段计费"
             } else if (peak) {
-                "🌞 高峰时段(北京时间)\n距高峰结束:${fmtRemain(nextSwitchSeconds())}"
+                "高峰时段（北京时间）\n距高峰结束：${fmtRemain(nextSwitchSeconds())}"
             } else {
-                "🌙 空闲时段(北京时间)\n距下一高峰开始:${fmtRemain(nextSwitchSeconds())}"
+                "空闲时段（北京时间）\n距下一高峰开始：${fmtRemain(nextSwitchSeconds())}"
             }
 
             val appTotal = sessionStore.briefs().sumOf { it.totalCost }
@@ -83,22 +101,22 @@ class BalanceViewModel(app: Application) : AndroidViewModel(app) {
                 peak = peak,
                 peakLabel = peakLabel,
                 total = result.balance?.totalBalance ?: "--",
-                available = if (result.balance?.isAvailable == true) "可用 ✓" else if (result.balance != null) "余额不足 ⚠" else "",
-                toppedUp = "充值余额:${result.balance?.toppedUpBalance ?: "--"}",
-                granted = "赠送余额:${result.balance?.grantedBalance ?: "--"}",
-                currency = "币种:${result.balance?.currency ?: "--"}",
-                todayUsage = "今日已用:¥${"%.4f".format(result.usage?.amount ?: 0.0)}",
-                todayTokens = if ((result.usage?.tokens ?: 0L) > 0) "今日 tokens:${result.usage!!.tokens}" else "",
-                appTotalCost = "本应用累计消费:¥${"%.4f".format(appTotal)}",
+                available = if (result.balance?.isAvailable == true) "账户可用" else if (result.balance != null) "余额不足" else "",
+                toppedUp = result.balance?.toppedUpBalance ?: "--",
+                granted = result.balance?.grantedBalance ?: "--",
+                currency = result.balance?.currency ?: "--",
+                todayUsage = "¥${"%.4f".format(result.usage?.amount ?: 0.0)}",
+                todayTokens = if ((result.usage?.tokens ?: 0L) > 0) "${result.usage!!.tokens}" else "",
+                appTotalCost = "¥${"%.4f".format(appTotal)}",
                 usageSource = when (result.usageSource) {
-                    "platform" -> "来源:平台实时用量"
-                    "ledger" -> "来源:本地记账(余额差值)"
-                    else -> "来源:无(未配置平台 Token)"
+                    "platform" -> "平台实时用量"
+                    "ledger" -> "本地记账（余额差值）"
+                    else -> "未配置平台 Token"
                 },
                 hint = buildString {
-                    if (!supports) append("⚠ 仅支持 DeepSeek 余额查询\n")
-                    append("高峰:周一至五 9-12、14-18(北京时间),其余含周末全空闲")
-                    result.error?.let { append("\n上次错误:$it") }
+                    if (!supports) append("当前服务商不支持余额查询（仅 DeepSeek 可用）\n")
+                    append("高峰：周一至五 9-12、14-18（北京时间），其余含周末全空闲")
+                    result.error?.let { append("\n上次错误：$it") }
                 },
                 supportsBalance = supports,
             )

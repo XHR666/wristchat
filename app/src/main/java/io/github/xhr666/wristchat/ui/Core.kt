@@ -69,15 +69,65 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 data class WristColors(
-    val bg: Color, val surface: Color, val text: Color, val hint: Color,
-    val accent: Color, val bubbleUser: Color, val bubbleAi: Color, val border: Color,
+    val bg: Color,
+    val surface: Color,
+    val text: Color,
+    val hint: Color,
+    val accent: Color,
+    val bubbleUser: Color,
+    val bubbleAi: Color,
+    val border: Color,
+    val surfaceAlt: Color,
+    val danger: Color,
+    val warning: Color,
+    val warningBg: Color,
+    val success: Color,
 )
-val Light = WristColors(Color(0xFFF5F6F8), Color.White, Color(0xFF101418), Color(0xFF8A9199),
-    Color(0xFF3D8BFD), Color(0xFFD2E5FF), Color(0xFFEFF1F4), Color(0xFFE0E3E7))
-val Dark = WristColors(Color(0xFF101418), Color(0xFF1B2228), Color(0xFFE8EAED), Color(0xFF6F7880),
-    Color(0xFF4D9FFF), Color(0xFF1E3A5F), Color(0xFF1B2228), Color(0xFF2A323A))
-val Amoled = WristColors(Color.Black, Color(0xFF11161A), Color(0xFFE8EAED), Color(0xFF6F7880),
-    Color(0xFF4D9FFF), Color(0xFF14304F), Color(0xFF11161A), Color(0xFF1D242A))
+val Light = WristColors(
+    bg = Color(0xFFF4F6F9),
+    surface = Color.White,
+    text = Color(0xFF101418),
+    hint = Color(0xFF5A636E),
+    accent = Color(0xFF2563EB),
+    bubbleUser = Color(0xFFD6E6FF),
+    bubbleAi = Color.White,
+    border = Color(0xFFDDE2E8),
+    surfaceAlt = Color(0xFFE9EEF5),
+    danger = Color(0xFFC62828),
+    warning = Color(0xFF8A4B00),
+    warningBg = Color(0xFFFFF4E0),
+    success = Color(0xFF117A53),
+)
+val Dark = WristColors(
+    bg = Color(0xFF0F1419),
+    surface = Color(0xFF1A222A),
+    text = Color(0xFFEAF0F6),
+    hint = Color(0xFF8D99A6),
+    accent = Color(0xFF58A6FF),
+    bubbleUser = Color(0xFF1C3A5E),
+    bubbleAi = Color(0xFF1A222A),
+    border = Color(0xFF2B3540),
+    surfaceAlt = Color(0xFF232E38),
+    danger = Color(0xFFFF7B72),
+    warning = Color(0xFFFFCA6C),
+    warningBg = Color(0xFF332610),
+    success = Color(0xFF3FD98E),
+)
+val Amoled = WristColors(
+    bg = Color.Black,
+    surface = Color(0xFF12181D),
+    text = Color(0xFFEDF2F7),
+    hint = Color(0xFF8B97A4),
+    accent = Color(0xFF58A6FF),
+    bubbleUser = Color(0xFF143254),
+    bubbleAi = Color(0xFF12181D),
+    border = Color(0xFF222B34),
+    surfaceAlt = Color(0xFF1B232B),
+    danger = Color(0xFFFF7B72),
+    warning = Color(0xFFFFCA6C),
+    warningBg = Color(0xFF2B1F0C),
+    success = Color(0xFF3FD98E),
+)
 val LocalWrist = staticCompositionLocalOf { Amoled }
 
 /** 全屏覆盖层(分类/同步/输入)或内部横向滚动容器激活时锁定横向翻页 */
@@ -542,28 +592,105 @@ fun SwipeBack(onBack: () -> Unit, content: @Composable () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WCard(title: String, value: String = "", modifier: Modifier = Modifier,
-          onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+fun WCard(
+    title: String,
+    value: String = "",
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    badge: String = "",
+    danger: Boolean = false,
+    showChevron: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
+) {
     val c = LocalWrist.current
     val shape = RoundedCornerShape(16.dp)
+    val iconTint = when {
+        danger -> c.danger
+        selected -> c.accent
+        else -> c.accent
+    }
+    val cardBg = when {
+        danger -> c.danger.copy(alpha = 0.08f)
+        selected -> c.accent.copy(alpha = 0.11f)
+        else -> c.surface
+    }
+    val cardBorder = when {
+        danger -> c.danger.copy(alpha = 0.42f)
+        selected -> c.accent.copy(alpha = 0.58f)
+        else -> c.border
+    }
     var m = modifier
         .centerFocus()
         .fillMaxWidth()
-        .padding(vertical = 4.dp)
+        .padding(vertical = 3.5.dp)
         .clip(shape)
-        .background(c.surface)
-        .border(1.dp, c.border, shape)
+        .background(cardBg)
+        .border(if (selected) 1.2.dp else 1.dp, cardBorder, shape)
     m = if (onLongClick != null) m.combinedClickable(onClick = onClick ?: {}, onLongClick = onLongClick)
     else if (onClick != null) m.clickable { onClick() } else m
-    Column(m.padding(horizontal = 12.dp, vertical = 14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(SettingGlyph.of(title), contentDescription = null, tint = c.accent,
-                modifier = Modifier.sizeIn(maxWidth = 16.dp, maxHeight = 16.dp).size(16.dp))
-            Column(Modifier.padding(start = 8.dp).weight(1f)) {
-                Text(title, color = c.text, fontSize = 16.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                if (value.isNotEmpty()) Text(value, color = c.hint, fontSize = 12.5.sp, lineHeight = 16.sp,
-                    modifier = Modifier.padding(top = 3.dp))
+    Row(
+        m.padding(horizontal = 11.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(iconTint.copy(alpha = if (selected) 0.22f else 0.13f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                leadingIcon ?: SettingGlyph.of(title),
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Column(Modifier.padding(start = 9.dp).weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    color = if (danger) c.danger else c.text,
+                    fontSize = 14.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (badge.isNotEmpty()) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        badge,
+                        color = c.accent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(c.accent.copy(alpha = 0.16f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
             }
+            if (value.isNotEmpty()) {
+                Text(
+                    value,
+                    color = c.hint,
+                    fontSize = 12.sp,
+                    lineHeight = 15.5.sp,
+                    modifier = Modifier.padding(top = 2.5.dp),
+                )
+            }
+        }
+        if (showChevron && onClick != null) {
+            Icon(
+                Icons.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = c.hint.copy(alpha = 0.65f),
+                modifier = Modifier.padding(start = 4.dp).size(15.dp),
+            )
         }
     }
 }
@@ -664,23 +791,30 @@ fun NativeInput(
 @Composable
 fun WToggle(title: String, checked: Boolean, modifier: Modifier = Modifier, subtitle: String = "", onChange: (Boolean) -> Unit) {
     val c = LocalWrist.current
-    // 不再保存内部状态:取消设置时开关立即回到真实状态;卡片同样带焦点缩放
+    val shape = RoundedCornerShape(16.dp)
     Row(
         modifier
             .centerFocus()
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(vertical = 3.5.dp)
+            .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.border, RoundedCornerShape(14.dp))
+            .border(1.dp, c.border, shape)
             .clickable { onChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(SettingGlyph.of(title), contentDescription = null, tint = c.accent,
-            modifier = Modifier.sizeIn(maxWidth = 16.dp, maxHeight = 16.dp).size(16.dp))
-        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(title, color = c.text, fontSize = 14.5.sp, maxLines = 2,
+        Box(
+            Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(c.accent.copy(alpha = if (checked) 0.18f else 0.11f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(SettingGlyph.of(title), contentDescription = null, tint = c.accent, modifier = Modifier.size(15.dp))
+        }
+        Column(Modifier.weight(1f).padding(start = 9.dp, end = 6.dp)) {
+            Text(title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (subtitle.isNotEmpty()) Text(subtitle, color = c.hint, fontSize = 11.sp, lineHeight = 14.sp,
                 modifier = Modifier.padding(top = 2.dp))
@@ -695,21 +829,99 @@ fun SmallToggle(checked: Boolean) {
     val c = LocalWrist.current
     Box(
         Modifier
-            .width(26.dp).height(15.dp)
+            .width(28.dp).height(16.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (checked) c.accent else c.hint.copy(alpha = 0.4f))
+            .background(if (checked) c.accent else c.hint.copy(alpha = 0.35f))
             .padding(2.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Box(Modifier.size(11.dp).clip(RoundedCornerShape(6.dp)).background(Color.White))
+        Box(Modifier.size(12.dp).clip(RoundedCornerShape(6.dp)).background(Color.White))
     }
 }
 
 @Composable
 fun SmallAction(label: String, onClick: () -> Unit) {
     val c = LocalWrist.current
-    Text(label, color = c.text, fontSize = 17.sp,
-        modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onClick() }.padding(6.dp))
+    Text(label, color = c.text, fontSize = 15.sp,
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable { onClick() }.padding(horizontal = 7.dp, vertical = 4.dp))
+}
+
+/** 统一圆形矢量图标按钮：替代风格不一的 Unicode 符号，触控区域一致且支持高亮/主色实心样式。 */
+@Composable
+fun SmallIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = LocalWrist.current.text,
+    highlighted: Boolean = false,
+    accentSolid: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val c = LocalWrist.current
+    val bg = when {
+        accentSolid -> c.accent
+        highlighted -> c.accent.copy(alpha = 0.18f)
+        else -> c.surfaceAlt.copy(alpha = 0.82f)
+    }
+    val fg = when {
+        accentSolid -> Color.White
+        highlighted -> c.accent
+        else -> tint
+    }
+    Box(
+        Modifier
+            .padding(horizontal = 2.dp)
+            .size(27.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(bg)
+            .border(
+                width = if (highlighted) 1.dp else 0.5.dp,
+                color = if (accentSolid) c.accent else if (highlighted) c.accent.copy(alpha = 0.55f) else c.border,
+                shape = androidx.compose.foundation.shape.CircleShape,
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(15.dp))
+    }
+}
+
+/** 紧凑胶囊文字按钮：用于粘贴、选图、切换 IP、停止等需要明确语义的操作。 */
+@Composable
+fun SmallPillAction(
+    label: String,
+    accent: Boolean = false,
+    danger: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val c = LocalWrist.current
+    val fg = when {
+        danger -> c.danger
+        accent -> c.accent
+        else -> c.text
+    }
+    val bg = when {
+        danger -> c.danger.copy(alpha = 0.14f)
+        accent -> c.accent.copy(alpha = 0.16f)
+        else -> c.surfaceAlt
+    }
+    val bd = when {
+        danger -> c.danger.copy(alpha = 0.45f)
+        accent -> c.accent.copy(alpha = 0.50f)
+        else -> c.border
+    }
+    Text(
+        label,
+        color = fg,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .border(1.dp, bd, RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
@@ -719,17 +931,49 @@ fun WToast(msg: String?) {
 }
 
 @Composable
-fun WConfirm(title: String, message: String, okText: String = "确定", cancelText: String = "取消",
-             countdown: Int = 0, onOk: () -> Unit, onCancel: () -> Unit = {}) {
+fun WConfirm(
+    title: String,
+    message: String,
+    okText: String = "确定",
+    cancelText: String = "取消",
+    countdown: Int = 0,
+    danger: Boolean = UiActions.isDangerConfirm(title, okText),
+    onOk: () -> Unit,
+    onCancel: () -> Unit = {},
+) {
     var remain by remember(countdown) { mutableStateOf(countdown) }
     LaunchedEffect(countdown) { if (countdown > 0) while (remain > 0) { kotlinx.coroutines.delay(1000); remain-- } }
     val c = LocalWrist.current
-    CompactDialog(title = title, onDismiss = onCancel,
-        confirmText = okText, confirmEnabled = remain <= 0,
-        onConfirm = onOk, dismissText = cancelText) {
-        Text(if (remain > 0) "$message\n(确定在 ${remain}s 后可用)" else message,
-            color = c.text, fontSize = 13.sp, lineHeight = 18.sp,
-            modifier = Modifier.verticalScroll(LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp, bottom = 20.dp))
+    CompactDialog(
+        title = title,
+        onDismiss = onCancel,
+        confirmText = okText,
+        confirmEnabled = remain <= 0,
+        confirmDanger = danger,
+        onConfirm = onOk,
+        dismissText = cancelText.takeIf { it.isNotEmpty() },
+    ) {
+        Text(
+            if (remain > 0) "$message\n(确定在 ${remain}s 后可用)" else message,
+            color = c.text,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier
+                .verticalScroll(LocalDialogScroll.current ?: androidx.compose.foundation.rememberScrollState())
+                .padding(top = 4.dp, bottom = 20.dp),
+        )
+    }
+}
+
+@Composable
+fun WActionSheet(
+    title: String,
+    items: List<ActionItem>,
+    onPick: (Int) -> Unit,
+    onCancel: () -> Unit = {},
+) {
+    CompactDialog(title = title, onDismiss = onCancel, dismissText = "取消") {
+        ActionRows(items, onPick)
     }
 }
 

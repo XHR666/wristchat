@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2026-12-30 · v0.8.36(授权发布)
+- 版本:versionCode 76 / versionName 0.8.36
+- 行内 LaTeX 基线精确对齐与 2× 超采样抗锯齿：`RichText` 改用 `TeXFormula.TeXIconBuilder` 直接构建公式图标，行内公式启用 `STYLE_TEXT`（块级保持 `STYLE_DISPLAY`）并去除 `0.18×字号` 冗余留白；新增 `FormulaInk.baselinePx` 与 `alignInlineMetrics` 及自定义 `BaselineAlignedFormulaSpan` 替代系统 `ImageSpan`，使行内数学公式按真实基线与同行中英文对齐而不压低文字；所有常规与中等尺寸公式启用 2× 超采样抗锯齿下采样（超大公式自动回退 1× 防 OOM）、关闭小字号 TrueType hinting 并启用亚像素/线性文本标志，同时预留 ≥3px 上下安全留白，消除中括号与伸缩定界符薄上钩丢线或贴顶裁切；`SpannedTextBlock` 补齐轻微行距留白
+- 动作菜单与单选框解耦及消息气泡长按菜单：新增 `UiSemantics`（`ActionGlyph` / `ActionItem` / `UiActions`）、`ActionRows` 与 `WActionSheet`，会话长按菜单改用带语义矢量图标（编辑 / 危险红删除）的动作行替代原先误用的单选圆圈；`CompactRows` 升级为圆角卡片单选行（矢量勾选徽章 + 细环指示），`WConfirm` 与 `WSpec.Confirm` 支持危险操作语义红按钮；聊天消息气泡（含 `TextView` 富文本）新增统一长按动作菜单，支持「复制纯文本」「复制原 Markdown」及「复制思考过程」，并在 AI 回复底部提供「复制 / 已复制」胶囊标签
+- 全界面 UI/UX 精致化重构与缺陷修复：扩展 `WristColors` 亮/暗/AMOLED 三主题语义色（`surfaceAlt`、`danger`、`warning`、`warningBg`、`success`）并提升亮色提示文字对比度至 WCAG AA；全应用顶栏与操作栏统一为圆形矢量图标按钮（`SmallIconAction`）与胶囊文字按钮（`SmallPillAction`），聊天页「新会话」由 `⟳` 改为 `＋` 消除与刷新图标歧义，会话页补齐「新建会话」按钮与当前激活会话高亮徽章（`当前`）；消息气泡采用非对称尾角（兼容左右互换），思考过程卡片升级为带左侧强调条的折叠胶囊；`WCard`/`WToggle` 统一图标徽章与右向指示箭头；修复 `BalanceScreen`/`BalanceViewModel` 卡片重复显示标题前缀问题并重塑余额主卡与高峰/空闲状态条；修复 `LockScreen`/`LockPad` 密码圆点逻辑相反问题（已输入实心、未输入空心）；替换设置页存储警告条与全屏输入错误提示中写死的暗色色值
+- 门禁:./check.sh --offline --rerun-tasks ⇒ 115 通过 / 0 失败 / 0 跳过（退出码 0，结果 XML 晚于 `app/build.gradle.kts` 及全部源码；改前 v0.8.35 为 110 / 0 / 0；隔离副本 6 组变异自证 M33–M38 期望红集 == 实际红集）
+- 未验:真机（手表端行内公式基线观感、中括号/伸缩定界符渲染、三套主题 UI/UX 观感、长按菜单与锁屏交互）
+
 ## 2026-12-26 · v0.8.35(授权发布)
 - 版本:versionCode 75 / versionName 0.8.35
 - 冷启动与首次左右滑动优化：`WristChatApp` 延迟 5 秒执行旧包清理且仅在版本变更时于后台写入 `versionName` 避免主线程同步落盘；新增 `CenterFocusMath` 阈值过滤消除水平翻页每帧无效重绘；`HomePager` 在首帧稳定且空闲后再预创建邻页并在后台轻预热进程级单例 `Markwon` 与 `JLatexMath`；移除 `BalanceViewModel`/`SettingsViewModel` 构造期主动扫盘与请求（改为切入页按需刷新），将「关于」页已下载安装包扫描与赞助页二维码生成移出主线程

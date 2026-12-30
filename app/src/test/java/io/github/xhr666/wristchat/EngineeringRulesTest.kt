@@ -1946,4 +1946,158 @@ class EngineeringRulesTest {
         assertFalse("左滑不得被右滑返回容器吞掉", io.github.xhr666.wristchat.ui.SwipeBackMath.shouldStart(-28f, 4f, 16f))
         assertFalse("斜向竖滑不得被右滑返回容器误抢", io.github.xhr666.wristchat.ui.SwipeBackMath.shouldStart(20f, -30f, 16f))
     }
+
+    @Test fun `V1 行内公式按文本基线精确对齐不压低同行文字且行内使用紧凑样式`() {
+        val ink = io.github.xhr666.wristchat.ui.FormulaInk
+        // 1. 行内公式使用 TeX STYLE_TEXT(2)，独立块公式使用 STYLE_DISPLAY(0)
+        assertEquals(2, ink.texStyle(inline = true))
+        assertEquals(0, ink.texStyle(inline = false))
+
+        // 2. 精确从 2x TeXIcon 几何换算 1x 位图内的数学基线像素位置
+        // 设 boxHeight=0.75, iconSize=56f, topPadHi=6, hiHeight=68, targetHeight=34 -> baselineHi=48 -> baselinePx=24
+        assertEquals(24, ink.baselinePx(boxHeight = 0.75f, iconSize = 56f, topPadHi = 6, hiHeight = 68, targetHeight = 34))
+        assertEquals(1, ink.baselinePx(boxHeight = 0f, iconSize = 56f, topPadHi = 0, hiHeight = 20, targetHeight = 10))
+        assertEquals(10, ink.baselinePx(boxHeight = 5f, iconSize = 56f, topPadHi = 6, hiHeight = 20, targetHeight = 10))
+
+        // 3. 普通行内公式（30px 高，基线在 22px）与 14sp 文字（ascent=-26, descent=7）混排：
+        // 不压低文字基线（descent 保持 >= 7，ascent 保持 -26），drawOffsetY == -22 使数学基线精确落在文字基线 y 上
+        val normal = ink.alignInlineMetrics(
+            bitmapHeight = 30,
+            baselinePx = 22,
+            fontAscent = -26,
+            fontDescent = 7,
+            fontTop = -30,
+            fontBottom = 8,
+        )
+        assertEquals(-26, normal.ascent)
+        assertEquals(8, normal.descent)
+        assertEquals(-30, normal.top)
+        assertEquals(8, normal.bottom)
+        assertEquals(-22, normal.drawOffsetY)
+
+        // 4. 较高行内分式（44px 高，基线在 28px）：上下对称扩展行高防止切顶切底，同时保持数学基线与文字基线重合
+        val tall = ink.alignInlineMetrics(
+            bitmapHeight = 44,
+            baselinePx = 28,
+            fontAscent = -26,
+            fontDescent = 7,
+            fontTop = -30,
+            fontBottom = 8,
+        )
+        assertEquals(-28, tall.ascent)
+        assertEquals(16, tall.descent)
+        assertTrue("top 不得低于 ascent: top=${tall.top}, ascent=${tall.ascent}", tall.top <= tall.ascent)
+        assertTrue("bottom 不得小于 descent: bottom=${tall.bottom}, descent=${tall.descent}", tall.bottom >= tall.descent)
+        assertEquals(-28, tall.drawOffsetY)
+    }
+
+    @Test fun `V2 公式超采样渲染倍率安全留白与超大公式防爆内存回退`() {
+        val ink = io.github.xhr666.wristchat.ui.FormulaInk
+        assertEquals(2, ink.SUPERSAMPLE)
+        assertTrue("上下安全留白须至少 3px 防止 1px 细横钩贴边裁切", ink.VERTICAL_PAD >= 3)
+        assertEquals(2, ink.supersampleScale(paintPx = 28f, estWidthPx = 120, estHeightPx = 36))
+        assertEquals(2, ink.supersampleScale(paintPx = 28f, estWidthPx = 900, estHeightPx = 240))
+        assertEquals("超大公式应自动降回 1x 避免手表内存溢出", 1, ink.supersampleScale(paintPx = 28f, estWidthPx = 2000, estHeightPx = 400))
+        assertEquals(56f, ink.renderSizePx(28f, scale = 2), 0.01f)
+        assertEquals(28f, ink.renderSizePx(28f, scale = 1), 0.01f)
+        assertEquals(34, ink.downsampledDim(hiPx = 68, scale = 2))
+        assertEquals(1, ink.downsampledDim(hiPx = 1, scale = 2))
+    }
+
+    @Test fun `V3 会话长按与消息长按动作菜单不含单选符号且准确区分危险操作`() {
+        val sessionMenu = io.github.xhr666.wristchat.ui.UiActions.sessionMenuItems()
+        assertEquals(2, sessionMenu.size)
+        assertEquals("重命名", sessionMenu[0].label)
+        assertEquals(io.github.xhr666.wristchat.ui.ActionGlyph.EDIT, sessionMenu[0].glyph)
+        assertFalse(sessionMenu[0].danger)
+        assertEquals("删除会话", sessionMenu[1].label)
+        assertEquals(io.github.xhr666.wristchat.ui.ActionGlyph.DELETE, sessionMenu[1].glyph)
+        assertTrue("删除会话必须标记为危险操作", sessionMenu[1].danger)
+        sessionMenu.forEach { item ->
+            assertFalse("动作菜单不得含单选圆圈: ${item.label}", item.label.contains("○") || item.label.contains("●"))
+        }
+
+        val msgNoThink = io.github.xhr666.wristchat.ui.UiActions.messageMenuItems(hasReasoning = false)
+        assertEquals(listOf("复制纯文本", "复制原 Markdown"), msgNoThink.map { it.label })
+        assertTrue(msgNoThink.none { it.danger })
+        val msgWithThink = io.github.xhr666.wristchat.ui.UiActions.messageMenuItems(hasReasoning = true)
+        assertEquals(listOf("复制纯文本", "复制原 Markdown", "复制思考过程"), msgWithThink.map { it.label })
+
+        // 危险确认识别（双向）
+        assertTrue(io.github.xhr666.wristchat.ui.UiActions.isDangerConfirm("删除会话", "删除"))
+        assertTrue(io.github.xhr666.wristchat.ui.UiActions.isDangerConfirm("清理全部数据", "确定"))
+        assertTrue(io.github.xhr666.wristchat.ui.UiActions.isDangerConfirm("关闭密码", "关闭"))
+        assertFalse("普通信息弹窗关闭按钮不是危险操作", io.github.xhr666.wristchat.ui.UiActions.isDangerConfirm("对话详情", "关闭"))
+        assertFalse("新会话确认按钮不是危险操作", io.github.xhr666.wristchat.ui.UiActions.isDangerConfirm("新会话", "确定"))
+
+        // 复制纯文本去掉 Markdown 标记并把公式转为可读文本
+        val plain = io.github.xhr666.wristchat.ui.UiActions.messagePlainText("### 结论\n**答案**：${'$'}\\sqrt{2}${'$'} 与 `code`")
+        assertTrue(plain.contains("结论") && plain.contains("答案") && plain.contains("√(2)") && plain.contains("code"))
+        assertFalse("纯文本不应残留 Markdown 井号/星号/反引号: $plain", plain.contains("###") || plain.contains("**") || plain.contains("`"))
+    }
+
+    @Test fun `V4 锁屏密码圆点方向正确余额卡片文案不重复且亮暗主题语义色对比度达标`() {
+        // 1. 锁屏密码圆点：已输入位为实心(true)，未输入位为空心(false)
+        assertEquals(listOf(false, false, false, false), io.github.xhr666.wristchat.ui.lock.LockPad.pinSlots(0, 4))
+        assertEquals(listOf(true, true, false, false), io.github.xhr666.wristchat.ui.lock.LockPad.pinSlots(2, 4))
+        assertEquals(listOf(true, true, true, true), io.github.xhr666.wristchat.ui.lock.LockPad.pinSlots(5, 4))
+
+        // 2. 余额卡片文案剥离与标题重复的前缀
+        val bf = io.github.xhr666.wristchat.ui.balance.BalanceFormat
+        assertEquals("12.34", bf.cardValue("充值余额", "充值余额:12.34"))
+        assertEquals("0.00", bf.cardValue("赠送余额", "赠送余额：0.00"))
+        assertEquals("平台实时用量", bf.cardValue("用量来源", "来源:平台实时用量"))
+        assertEquals("¥0.0123", bf.cardValue("今日已用", "¥0.0123"))
+
+        // 3. 亮色/暗色/AMOLED 语义色对比度均达 WCAG AA (>= 4.5)
+        fun contrast(fgArgb: Int, bgArgb: Int): Double {
+            fun ch(c: Int): Double {
+                val s = c / 255.0
+                return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+            }
+            fun lum(argb: Int): Double =
+                0.2126 * ch((argb ushr 16) and 0xFF) +
+                    0.7152 * ch((argb ushr 8) and 0xFF) +
+                    0.0722 * ch(argb and 0xFF)
+            val l1 = lum(fgArgb)
+            val l2 = lum(bgArgb)
+            return (maxOf(l1, l2) + 0.05) / (minOf(l1, l2) + 0.05)
+        }
+        fun toArgb(c: androidx.compose.ui.graphics.Color): Int =
+            ((c.alpha * 255f + 0.5f).toInt() shl 24) or
+                ((c.red * 255f + 0.5f).toInt() shl 16) or
+                ((c.green * 255f + 0.5f).toInt() shl 8) or
+                (c.blue * 255f + 0.5f).toInt()
+
+        val light = io.github.xhr666.wristchat.ui.Light
+        val dark = io.github.xhr666.wristchat.ui.Dark
+        val amoled = io.github.xhr666.wristchat.ui.Amoled
+        assertTrue("亮色危险色在卡片白底上对比度须 >= 4.5", contrast(toArgb(light.danger), toArgb(light.surface)) >= 4.5)
+        assertTrue("亮色警告色在警告底色上对比度须 >= 4.5", contrast(toArgb(light.warning), toArgb(light.warningBg)) >= 4.5)
+        assertTrue("亮色提示文字在卡片白底上对比度须 >= 4.5", contrast(toArgb(light.hint), toArgb(light.surface)) >= 4.5)
+        assertTrue("暗色危险色在暗底上对比度须 >= 4.5", contrast(toArgb(dark.danger), toArgb(dark.bg)) >= 4.5)
+        assertTrue("AMOLED 危险色在纯黑底上对比度须 >= 4.5", contrast(toArgb(amoled.danger), toArgb(amoled.bg)) >= 4.5)
+        assertTrue("亮色警告背景须为浅色而非暗棕", toArgb(light.warningBg).let { ((it ushr 16) and 0xFF) > 220 })
+    }
+
+    @Test fun `V5 气泡非对称圆角与左右互换语义一致且会话列表高亮当前激活会话`() {
+        val b = io.github.xhr666.wristchat.ui.ChatBubbleLayout
+        assertTrue(b.alignRight(isUser = true, messageSwap = false))
+        assertFalse(b.alignRight(isUser = false, messageSwap = false))
+        assertFalse(b.alignRight(isUser = true, messageSwap = true))
+        assertTrue(b.alignRight(isUser = false, messageSwap = true))
+
+        val rightTail = b.cornerRadiiDp(alignRight = true)
+        assertTrue("右对齐气泡右下角应小圆角形成尾巴", rightTail.bottomEnd < rightTail.bottomStart)
+        assertEquals(rightTail.topStart, rightTail.topEnd, 0.01f)
+        val leftTail = b.cornerRadiiDp(alignRight = false)
+        assertTrue("左对齐气泡左下角应小圆角形成尾巴", leftTail.bottomStart < leftTail.bottomEnd)
+
+        val sr = io.github.xhr666.wristchat.ui.SessionRowState
+        assertTrue(sr.isCurrent("s2", "s2"))
+        assertFalse(sr.isCurrent("s1", "s2"))
+        assertFalse(sr.isCurrent("s1", null))
+        assertEquals("当前", sr.badgeText(true))
+        assertEquals("", sr.badgeText(false))
+    }
 }
